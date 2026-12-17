@@ -161,7 +161,8 @@ object Layouts {
             Shift.ONCE -> "⬆"
             Shift.LOCK -> "⇪"
         },
-        name = "SHIFT", weight = 1.5f, size = 20f,
+        // The arrows are thin glyphs: at 20 sp the caps-lock arrow was hard to see on the device.
+        name = "SHIFT", weight = 1.5f, size = 30f,
     )
 
     private fun englishLayout(shift: Shift): Layout {
