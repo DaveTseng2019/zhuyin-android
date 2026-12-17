@@ -8,11 +8,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 
+// Design note: the Zhuyin that is being typed is shown in the candidate bar only. The editor gets
+// text only when a character is chosen. Reason: when a field loses focus, the editor ends its
+// composing region by itself and the Zhuyin becomes plain text that the keyboard can no longer
+// remove (tested on an Android 14 emulator). With nothing in the editor, nothing can be left behind.
 class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.Listener {
     private var type = KeyboardType.DACHEN
     private lateinit var engine: Engine
@@ -27,14 +30,11 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     private var enterLabel = "換行"
     private var enterActionId = 0 // 0: send an Enter key event
 
-    // The Zhuyin that this service put in the editor as composing text.
-    private var composingShown = false
-    private var composingText = ""
-
-    // End of our composing text in the editor, as reported by the editor. -1 = not known yet.
-    // notes: only set from an editor event whose region has the length of our composing text,
-    //        and cleared on every commit. Late events from an older state cannot match it.
-    private var knownComposingEnd = -1
+    // Where the cursor is, to see when the user moves it during a composition.
+    // selBase..selExpected is the range the cursor may be in when only our own commits moved it.
+    // -1 = the editor does not tell us.
+    private var selBase = -1
+    private var selExpected = -1
 
     override fun onCreate() {
         super.onCreate()
@@ -95,8 +95,8 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         engine.reset()
-        composingShown = false
-        knownComposingEnd = -1
+        selBase = info?.initialSelStart ?: -1
+        selExpected = selBase
         val inputType = info?.inputType ?: 0
         val cls = inputType and EditorInfo.TYPE_MASK_CLASS
         val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
@@ -148,8 +148,8 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        // The keyboard is hidden (Back key, or the field lost focus): drop an unfinished Zhuyin.
-        discardComposition()
+        // The keyboard is hidden: drop an unfinished Zhuyin. Nothing is in the editor to remove.
+        dropComposition()
         page?.visibility = View.INVISIBLE
         keyboard?.visibility = View.VISIBLE
         bar?.expanded = false
@@ -157,7 +157,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     }
 
     override fun onFinishInput() {
-        discardComposition()
+        dropComposition()
         super.onFinishInput()
     }
 
@@ -166,75 +166,26 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        if (!composingShown || !engine.hasComposition) return
-        val len = composingText.length
-        if (candidatesStart >= 0 && candidatesEnd >= 0) {
-            if (candidatesEnd - candidatesStart == len) knownComposingEnd = candidatesEnd
-            // Our own edits leave the cursor at the end of the composing text.
-            if (newSelStart == candidatesEnd && newSelEnd == candidatesEnd) return
-            // The user moved the cursor or made a selection: drop the unfinished Zhuyin.
-            val ic = currentInputConnection ?: return
-            val removed = candidatesEnd - candidatesStart
-            val target = when {
-                newSelStart >= candidatesEnd -> newSelStart - removed
-                newSelStart <= candidatesStart -> newSelStart
-                else -> candidatesStart
-            }
-            val targetEnd = when {
-                newSelEnd >= candidatesEnd -> newSelEnd - removed
-                newSelEnd <= candidatesStart -> newSelEnd
-                else -> candidatesStart
-            }
-            clearState()
-            ic.beginBatchEdit()
-            ic.setComposingText("", 1)
-            ic.finishComposingText()
-            ic.setSelection(target, targetEnd)
-            ic.endBatchEdit()
-            refreshUi()
-        } else if (knownComposingEnd >= 0 && newSelStart != knownComposingEnd) {
-            // The editor dropped the composing region (some web views do this when the cursor moves).
-            // Our text is now plain text before knownComposingEnd. Remove it, but only if it is still there.
-            val ic = currentInputConnection ?: return
-            val end = knownComposingEnd
-            clearState()
-            ic.beginBatchEdit()
-            ic.setSelection(end, end)
-            val before = ic.getTextBeforeCursor(len, 0)?.toString()
-            var removed = 0
-            if (before == composingText) {
-                ic.deleteSurroundingText(len, 0)
-                removed = len
-            }
-            val t0 = if (newSelStart >= end) newSelStart - removed else newSelStart
-            val t1 = if (newSelEnd >= end) newSelEnd - removed else newSelEnd
-            ic.setSelection(t0, t1)
-            ic.endBatchEdit()
-            refreshUi()
+        if (!engine.hasComposition) {
+            selBase = newSelStart
+            selExpected = newSelStart
+            return
         }
+        if (selBase < 0) return // the editor does not report positions
+        if (newSelStart == newSelEnd && newSelStart in selBase..selExpected) {
+            // Our own commit (a late event may show an older position, still in range).
+            selBase = newSelStart
+            return
+        }
+        // The user moved the cursor or selected text: the Zhuyin does not belong there any more.
+        dropComposition()
+        selBase = newSelStart
+        selExpected = newSelStart
     }
 
-    private fun clearState() {
+    /** Forget the unfinished Zhuyin. */
+    private fun dropComposition() {
         engine.reset()
-        composingShown = false
-        composingText = ""
-        knownComposingEnd = -1
-    }
-
-    /** Remove the Zhuyin that was typed but not chosen. Nothing is left in the editor. */
-    private fun discardComposition() {
-        val ic: InputConnection? = currentInputConnection
-        if (composingShown && ic != null) {
-            try {
-                ic.beginBatchEdit()
-                ic.setComposingText("", 1)
-                ic.finishComposingText()
-                ic.endBatchEdit()
-            } catch (e: Exception) {
-                // The editor is already gone. Nothing more to remove.
-            }
-        }
-        clearState()
         refreshUi()
     }
 
@@ -259,53 +210,33 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     // ---- Writing to the editor ----
 
-    /** Send [r].commit and show the new composing Zhuyin. */
+    private fun commit(text: String) {
+        if (text.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        ic.commitText(text, 1)
+        if (selExpected >= 0) selExpected += text.length
+    }
+
+    /** Called before a key press when nothing is being composed: the cursor range is known again. */
+    private fun syncCursor() {
+        if (!engine.hasComposition) selBase = selExpected
+    }
+
     private fun apply(r: EngineResult) {
-        val ic = currentInputConnection
-        if (ic == null) {
-            clearState()
-            refreshUi()
-            return
-        }
-        ic.beginBatchEdit()
-        if (r.commit.isNotEmpty()) {
-            ic.commitText(r.commit, 1)
-            composingShown = false
-            composingText = ""
-            knownComposingEnd = -1
-        }
-        if (engine.hasComposition) {
-            composingText = engine.composingText
-            ic.setComposingText(composingText, 1)
-            composingShown = true
-        } else if (composingShown) {
-            ic.setComposingText("", 1)
-            ic.finishComposingText()
-            composingShown = false
-            composingText = ""
-            knownComposingEnd = -1
-        }
-        ic.endBatchEdit()
+        commit(r.commit)
         refreshUi()
     }
 
     /** Send the first candidate (if any), then [text]. For punctuation, symbols and Enter. */
     private fun commitAfterConfirm(text: String) {
-        val ic = currentInputConnection
-        val first = engine.confirm()
-        if (first.isEmpty() && text.isEmpty() && !composingShown) return
-        if (ic != null) {
-            ic.commitText(first + text, 1)
-        }
-        composingShown = false
-        composingText = ""
-        knownComposingEnd = -1
+        commit(engine.confirm() + text)
         refreshUi()
     }
 
     // ---- Keyboard events ----
 
     override fun onKey(key: Key) {
+        syncCursor()
         when (key.kind) {
             KeyKind.ZHUYIN -> if (zhuyinEnabled) apply(engine.pressKey(key.code))
             KeyKind.TEXT -> commitAfterConfirm(key.text)
@@ -334,6 +265,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             return true
         }
         val text = key.longText ?: return false
+        syncCursor()
         commitAfterConfirm(text)
         return true
     }

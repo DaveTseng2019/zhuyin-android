@@ -199,7 +199,11 @@ class CandidateBar(context: Context) : View(context) {
     private fun logCandidatesSoon() {
         if (!isDebuggable()) return
         post {
-            if (width == 0 || candidates.isEmpty()) return@post
+            if (width == 0) return@post
+            if (candidates.isEmpty()) {
+                Log.d(KeyboardView.TAG, "cands count=0 shown=0 expand=0,0")
+                return@post
+            }
             val loc = IntArray(2)
             getLocationOnScreen(loc)
             // Debug build only. Index, coordinates and count; never the characters.

@@ -78,13 +78,17 @@ class EngineTest {
     @Test
     fun hsuShowsTheSymbolThatFitsTheReading() {
         val e = Engine(hsu)
-        type(e, "j") // alone, ㄓ is a syllable and ㄐ is not
-        assertEquals("ㄓ", e.composingText)
-        type(e, "i") // ji: only ㄓㄞ is a reading
+        type(e, "n") // ㄋ starts many more readings than ㄣ
+        assertEquals("ㄋ", e.composingText)
+        e.reset()
+        type(e, "ji") // ji: only ㄓㄞ is a reading
         assertEquals("ㄓㄞ", e.composingText)
         e.reset()
         type(e, "je") // je: only ㄐㄧ is a reading
         assertEquals("ㄐㄧ", e.composingText)
+        e.reset()
+        type(e, "nef")
+        assertEquals("ㄋㄧˇ", e.composingText)
     }
 
     @Test

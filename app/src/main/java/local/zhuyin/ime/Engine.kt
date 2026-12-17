@@ -130,7 +130,8 @@ class CodeTable(dict: Dictionary, symbolToCode: Map<String, String>) {
             val d = rank.getValue(a.reading) - rank.getValue(b.reading)
             if (d != 0) d else a.reading.compareTo(b.reading)
         }
-        val bestExact = HashMap<String, Owned>()
+        // The best reading among all readings that start with the typed codes. So Hsu "n" shows ㄋ
+        // (many readings start with ㄋ) and not ㄣ (a rare syllable that has the same code).
         val bestPrefix = HashMap<String, Owned>()
         for (o in owned) {
             for (n in 1..o.code.length) {
@@ -139,12 +140,9 @@ class CodeTable(dict: Dictionary, symbolToCode: Map<String, String>) {
                 val cur = bestPrefix[pre]
                 if (cur == null || better.compare(o, cur) < 0) bestPrefix[pre] = o
             }
-            val curE = bestExact[o.code]
-            if (curE == null || better.compare(o, curE) < 0) bestExact[o.code] = o
         }
         for (pre in prefixSet) {
-            val o = bestExact[pre] ?: bestPrefix.getValue(pre)
-            shown[pre] = o.symbols.take(pre.length).joinToString("")
+            shown[pre] = bestPrefix.getValue(pre).symbols.take(pre.length).joinToString("")
         }
     }
 

@@ -107,7 +107,8 @@ function Clear-Log { Invoke-Adb logcat -c | Out-Null }
 function Get-LogLines { @(Invoke-Adb logcat -d -s ZhuyinKeys:D) }
 
 # Latest complete key block: name -> @(x, y)
-function Get-KeyMap([int]$WaitMs = 3000) {
+# -Expect: wait until the block holds this key name (the log is written a moment after a layout change).
+function Get-KeyMap([int]$WaitMs = 4000, [string]$Expect = '') {
     $deadline = (Get-Date).AddMilliseconds($WaitMs)
     do {
         $lines = Get-LogLines
@@ -122,7 +123,7 @@ function Get-KeyMap([int]$WaitMs = 3000) {
                     $m = [regex]::Match($lines[$i], 'ZhuyinKeys: key (\S+) (-?\d+) (-?\d+)$')
                     if ($m.Success) { $map[$m.Groups[1].Value] = @([int]$m.Groups[2].Value, [int]$m.Groups[3].Value) }
                 }
-                if ($map.Count -gt 0) { return $map }
+                if ($map.Count -gt 0 -and ($Expect -eq '' -or $map.ContainsKey($Expect))) { return $map }
             }
         }
         Start-Sleep -Milliseconds 250
@@ -242,4 +243,70 @@ function Test-Alive {
     $pid1 = (Invoke-Adb shell pidof $script:Pkg)
     $crash = @(Invoke-Adb logcat -d -b crash)
     return ([bool]$pid1) -and ($crash.Count -eq 0 -or -not ($crash -match 'local.zhuyin.ime'))
+}
+
+# ---- More helpers for the full run ----
+
+# Wait for a layout that holds the key, then tap it.
+function Tap-KeyWhenShown([string]$Name, [int]$Pause = 300) {
+    $map = Get-KeyMap -Expect $Name
+    if (-not $map.ContainsKey($Name)) { throw "key $Name not on screen" }
+    Tap-Xy $map[$Name][0] $map[$Name][1]
+    Start-Sleep -Milliseconds $Pause
+}
+
+function Test-KeyboardShown {
+    $d = (Invoke-Adb shell dumpsys input_method) -join "`n"
+    return ($d -match 'mInputShown=true')
+}
+
+# BACK closes the keyboard. Only when it is open, or BACK would close the app.
+function Hide-Keyboard {
+    if (Test-KeyboardShown) {
+        Invoke-Adb shell input keyevent KEYCODE_BACK | Out-Null
+        Start-Sleep -Milliseconds 600
+    }
+}
+
+# Tap a field of the settings page. The keyboard is closed first so it does not cover the field.
+function Focus-Field([string]$Id) {
+    Hide-Keyboard
+    # The page can be scrolled so that the field is off screen: scroll up and down until it shows.
+    for ($i = 0; $i -lt 6; $i++) {
+        $n = Find-Node (Get-Ui) $Id
+        if ($n) {
+            $c = Get-Center $n
+            Tap-Xy $c[0] $c[1]
+            Start-Sleep -Milliseconds 900
+            return
+        }
+        if ($i % 2 -eq 0) { Invoke-Adb shell input swipe 540 500 540 1300 250 | Out-Null }
+        else { Invoke-Adb shell input swipe 540 1300 540 500 250 | Out-Null }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "view $Id not found"
+}
+
+# Long press (no movement).
+function Hold-Xy([int]$X, [int]$Y, [int]$Ms = 800) {
+    Invoke-Adb shell input swipe $X $Y $X $Y $Ms | Out-Null
+    Start-Sleep -Milliseconds 400
+}
+
+# Slow drag with a pause before release, so there is no fling.
+function Drag-Slow([int]$X1, [int]$X2, [int]$Y, [int]$Steps = 4) {
+    Invoke-Adb shell input motionevent DOWN $X1 $Y | Out-Null
+    for ($i = 1; $i -le $Steps; $i++) {
+        $x = [int]($X1 + ($X2 - $X1) * $i / $Steps)
+        Invoke-Adb shell input motionevent MOVE $x $Y | Out-Null
+    }
+    Start-Sleep -Milliseconds 350
+    Invoke-Adb shell input motionevent UP $X2 $Y | Out-Null
+    Start-Sleep -Milliseconds 400
+}
+
+function Get-NodeText([string]$Id) {
+    $n = Find-Node (Get-Ui) $Id
+    if (-not $n) { return $null }
+    return $n.text
 }
