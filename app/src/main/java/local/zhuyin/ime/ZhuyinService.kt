@@ -25,9 +25,10 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     private var page: CandidatePage? = null
 
     // State of the current input field.
-    private var symbolMode = false
+    private var mode = Page.ZHUYIN
     private var zhuyinEnabled = true
     private var numericField = false
+    private var hsuLetters = false // Hsu keys with letters only (setting)
     private var enterLabel = "換行"
     private var enterActionId = 0 // 0: send an Enter key event
 
@@ -41,6 +42,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     private fun loadType() {
         type = Prefs.keyboard(this)
+        hsuLetters = Prefs.hsuLetters(this)
         engine = Engine(DictStore.table(this, type))
     }
 
@@ -93,19 +95,12 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         debugLog("startInput restarting=$restarting")
-        val inputType = info?.inputType ?: 0
-        val cls = inputType and EditorInfo.TYPE_MASK_CLASS
-        val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
-        val password = (cls == EditorInfo.TYPE_CLASS_TEXT && (
-            variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
-            (cls == EditorInfo.TYPE_CLASS_NUMBER && variation == EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD)
-        val numeric = cls == EditorInfo.TYPE_CLASS_NUMBER || cls == EditorInfo.TYPE_CLASS_PHONE ||
-            cls == EditorInfo.TYPE_CLASS_DATETIME
-        if (restarting && !password == zhuyinEnabled && numeric == numericField) {
+        val field = FieldKind.of(info?.inputType ?: 0)
+        val numeric = field.numeric
+        if (restarting && field.zhuyinEnabled == zhuyinEnabled && numeric == numericField) {
             // Same field: the editor only restarted the connection (apps and web views do this after
-            // a text change). Keep the composition and the page. Update the Enter action only.
+            // a text change). Keep the composition and the page (Zhuyin, symbols or numbers).
+            // Update the Enter action only.
             computeEnter(info)
             keyboard?.enterLabel = enterLabel
             if (engine.hasComposition) {
@@ -120,9 +115,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         // A new field (or a field of another kind): start over.
         engine.reset()
         cursor.reset(info?.initialSelStart ?: -1)
-        zhuyinEnabled = !password
+        zhuyinEnabled = field.zhuyinEnabled
         numericField = numeric
-        symbolMode = password || numeric
+        mode = field.startPage
         computeEnter(info)
     }
 
@@ -157,6 +152,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         super.onStartInputView(info, restarting)
         val chosen = Prefs.keyboard(this)
         if (chosen != type) loadType()
+        hsuLetters = Prefs.hsuLetters(this) // a changed setting takes effect when the keyboard opens
         applyModeToViews()
         refreshUi()
     }
@@ -197,7 +193,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         val kb = keyboard ?: return
         kb.zhuyinEnabled = zhuyinEnabled
         kb.enterLabel = enterLabel
-        kb.layout = if (symbolMode) Layouts.symbols else Layouts.forType(type)
+        kb.layout = Layouts.forPage(mode, type, hsuLetters)
     }
 
     private fun refreshUi() {
@@ -269,9 +265,13 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             KeyKind.ENTER -> onEnter()
             KeyKind.SYMBOLS -> {
                 commitAfterConfirm("")
-                showSymbols(true)
+                showPage(Page.SYMBOLS)
             }
-            KeyKind.ZHUYIN_PAGE -> if (zhuyinEnabled) showSymbols(false)
+            KeyKind.NUMBERS -> {
+                commitAfterConfirm("")
+                showPage(Page.NUMBERS)
+            }
+            KeyKind.ZHUYIN_PAGE -> if (zhuyinEnabled) showPage(Page.ZHUYIN)
             KeyKind.GLOBE -> switchKeyboard()
             KeyKind.NONE -> {}
         }
@@ -308,9 +308,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         bar?.expanded = open
     }
 
-    private fun showSymbols(on: Boolean) {
-        symbolMode = on
-        keyboard?.layout = if (on) Layouts.symbols else Layouts.forType(type)
+    private fun showPage(page: Page) {
+        mode = page
+        keyboard?.layout = Layouts.forPage(page, type, hsuLetters)
     }
 
     private fun onEnter() {

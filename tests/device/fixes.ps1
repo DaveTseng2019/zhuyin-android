@@ -123,6 +123,24 @@ function Test-One([string]$Kb) {
         Assert-True "$Kb/2d 輸入框重設後沒有跳回注音頁" ($map.ContainsKey('ZHUYIN') -and -not $map.ContainsKey($S.Ni[0])) "keys=$($map.Count)"
         Save-Shot "$Label-$Kb-restart-symbols" | Out-Null
 
+        # The number page also stays while the editor restarts after every digit.
+        Clear-Field 'trial'
+        $numOk = $true
+        try {
+            Tap-Key 'NUMBERS'
+            [void](Get-KeyMap -Expect '0')
+            Tap-Key '1'
+            Tap-Key '2'
+            Tap-Key '3'
+        } catch {
+            $numOk = $false
+            Add-Result "$Kb/2f0 數字版面連續輸入途中沒有跳頁" $false $_.Exception.Message
+        }
+        Start-Sleep -Milliseconds 800
+        Assert-Equal "$Kb/2f 輸入框每次重設，數字版面連續輸入「123」" (Read-Field 'trial') '123'
+        $map = Get-KeyMap -Expect '0'
+        Assert-True "$Kb/2g 輸入框重設後還在數字版面" ($map.ContainsKey('0') -and -not $map.ContainsKey('NUMBERS')) "keys=$($map.Count)"
+
         # A web page in Chrome (data: URL, the page holds an <input id=a>).
         Hide-Keyboard
         Set-Ime $script:Ime

@@ -3,7 +3,10 @@ package local.zhuyin.ime
 // Key tables for the Dachen keyboard, the Hsu keyboard and the symbol page.
 // Pure Kotlin (no Android classes), so unit tests can check them.
 
-enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, ZHUYIN_PAGE, GLOBE, NONE }
+enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, NUMBERS, ZHUYIN_PAGE, GLOBE, NONE }
+
+/** The page the keyboard shows: Zhuyin keys (Dachen or Hsu), symbols, or numbers. */
+enum class Page { ZHUYIN, SYMBOLS, NUMBERS }
 
 /**
  * One key.
@@ -11,6 +14,7 @@ enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, ZHUYIN_PAGE
  * [code] is the engine key code for ZHUYIN keys. [text] is what a TEXT key sends.
  * [longText] is sent by a long press. [weight] is the relative width.
  * [name] is a plain name for tests and debug output.
+ * [size] is the text size in dp for the label (0 = the default of the key kind).
  */
 class Key(
     val kind: KeyKind,
@@ -21,6 +25,7 @@ class Key(
     val text: String = "",
     val longText: String? = null,
     val weight: Float = 1f,
+    val size: Float = 0f,
 )
 
 class Layout(val rows: List<List<Key>>)
@@ -41,9 +46,11 @@ object Layouts {
     private val comma = text("，", "，", longText = "；")
     private val period = text("。", "。", longText = "：")
 
+    private fun numbersKey() = Key(KeyKind.NUMBERS, "123", name = "NUMBERS", weight = 1.25f)
+
     private fun functionRow(): List<Key> = listOf(
         Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
-        globe, comma, space(), period, enter(),
+        numbersKey(), globe, comma, space(2f), period, enter(),
     )
 
     val dachen = Layout(
@@ -93,6 +100,21 @@ object Layouts {
         )
     )
 
+    // Hsu with letters only: no Zhuyin on the keys (not even the tone marks). Same keys, same places.
+    private fun hsuLetterKey(letter: String): Key {
+        return if (hsuHints[letter] == null) Key(KeyKind.NONE, letter, name = letter, size = LETTER_SIZE)
+        else Key(KeyKind.ZHUYIN, letter, name = letter, code = letter, size = LETTER_SIZE)
+    }
+
+    val hsuLetters = Layout(
+        listOf(
+            "qwertyuiop".map { hsuLetterKey(it.toString()) },
+            "asdfghjkl".map { hsuLetterKey(it.toString()) },
+            "zxcvbnm".map { hsuLetterKey(it.toString()) } + Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE", weight = 1.5f),
+            functionRow(),
+        )
+    )
+
     val symbols = Layout(
         listOf(
             "1234567890".map { text(it.toString()) },
@@ -101,14 +123,82 @@ object Layouts {
             listOf("@", "#", "$", "%", "&", "*", "+", "-", "=", "/").map { text(it) },
             listOf(
                 Key(KeyKind.ZHUYIN_PAGE, "ㄅㄆ", name = "ZHUYIN", weight = 1.5f),
+                numbersKey(),
                 globe,
                 text("."), text(","),
-                space(),
-                Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE", weight = 1.5f),
+                space(2f),
+                Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE", weight = 1.25f),
+                enter(),
+            ),
+        )
+    )
+
+    // Big keys for numbers. Everything is half-width. Same height as the Dachen page (5 rows).
+    private fun num(c: String, longText: String? = null) =
+        Key(KeyKind.TEXT, c, name = c, text = c, longText = longText, size = NUMBER_SIZE)
+
+    val numbers = Layout(
+        listOf(
+            listOf(num("1"), num("2"), num("3"), Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE")),
+            listOf(num("4"), num("5"), num("6"), num("-", "+")),
+            listOf(num("7"), num("8"), num("9"), num("/", "*")),
+            listOf(num(".", "%"), num("0"), num(",", "#"), num(":", "=")),
+            listOf(
+                Key(KeyKind.ZHUYIN_PAGE, "注音", name = "ZHUYIN", weight = 1.5f),
+                Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
+                globe,
+                space(2f),
                 enter(),
             ),
         )
     )
 
     fun forType(type: KeyboardType): Layout = if (type == KeyboardType.DACHEN) dachen else hsu
+
+    /** The layout of a page. [hsuLettersOnly] only matters for the Hsu keyboard. */
+    fun forPage(page: Page, type: KeyboardType, hsuLettersOnly: Boolean = false): Layout = when (page) {
+        Page.SYMBOLS -> symbols
+        Page.NUMBERS -> numbers
+        Page.ZHUYIN -> when {
+            type == KeyboardType.DACHEN -> dachen
+            hsuLettersOnly -> hsuLetters
+            else -> hsu
+        }
+    }
+
+    const val NUMBER_SIZE = 28f
+    const val LETTER_SIZE = 24f
+}
+
+/** What the keyboard does for the kind of input field. Pure, so it can be tested. */
+class FieldKind(val password: Boolean, val numeric: Boolean) {
+    /** The page to open for a new field. */
+    val startPage: Page get() = if (numeric) Page.NUMBERS else if (password) Page.SYMBOLS else Page.ZHUYIN
+
+    /** False in password fields: the key back to Zhuyin does nothing. */
+    val zhuyinEnabled: Boolean get() = !password
+
+    companion object {
+        // Values of android.view.inputmethod.EditorInfo (compile-time constants, copied here to stay free of Android).
+        private const val CLASS_MASK = 0x0000000f
+        private const val VARIATION_MASK = 0x00000ff0
+        private const val CLASS_TEXT = 0x1
+        private const val CLASS_NUMBER = 0x2
+        private const val CLASS_PHONE = 0x3
+        private const val CLASS_DATETIME = 0x4
+        private const val TEXT_PASSWORD = 0x80
+        private const val TEXT_VISIBLE_PASSWORD = 0x90
+        private const val TEXT_WEB_PASSWORD = 0xe0
+        private const val NUMBER_PASSWORD = 0x10
+
+        fun of(inputType: Int): FieldKind {
+            val cls = inputType and CLASS_MASK
+            val variation = inputType and VARIATION_MASK
+            val password = (cls == CLASS_TEXT &&
+                (variation == TEXT_PASSWORD || variation == TEXT_VISIBLE_PASSWORD || variation == TEXT_WEB_PASSWORD)) ||
+                (cls == CLASS_NUMBER && variation == NUMBER_PASSWORD)
+            val numeric = cls == CLASS_NUMBER || cls == CLASS_PHONE || cls == CLASS_DATETIME
+            return FieldKind(password, numeric)
+        }
+    }
 }

@@ -45,6 +45,8 @@ function Test-Keyboard([string]$Kb) {
     Write-Host "=== $Kb ==="
     Clear-Log
     Use-Keyboard $Kb
+    # The Hsu key face is a setting that stays: start from the default (Zhuyin shown on the keys).
+    if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
     Start-Field 'trial' $S
 
     # 1. Type "你好" without choosing in between. The first word is sent by the second one.
@@ -226,7 +228,9 @@ function Test-Keyboard([string]$Kb) {
 
     Focus-Field 'trial_number'
     $map = Get-KeyMap -Expect 'ZHUYIN'
-    Assert-True "$Kb/9d 數字框：直接開符號頁" ($map.ContainsKey('ZHUYIN')) ''
+    # The number page: it has the key 0, but no "123" key and no full-width comma (those are on the other pages).
+    Assert-True "$Kb/9d 數字框：直接開數字版面" ($map.ContainsKey('ZHUYIN') -and $map.ContainsKey('0') -and -not $map.ContainsKey('NUMBERS') -and -not $map.ContainsKey('，')) "keys=$($map.Count)"
+    Save-Shot "$Kb-numberfield" | Out-Null
     Tap-Key '7'
     Assert-Equal "$Kb/9e 數字框收到數字" (Read-Field 'trial_number') '7'
 
@@ -243,6 +247,43 @@ function Test-Keyboard([string]$Kb) {
     Tap-Key 'ENTER'
     Start-Sleep -Milliseconds 600
     Assert-Equal "$Kb/9h 搜尋框：Enter 執行搜尋動作（3）" (Read-Field 'result') 'Enter 動作：3'
+
+    # 12. The "123" key and the number page.
+    Start-Field 'trial' $S
+    Tap-Key 'NUMBERS'
+    [void](Get-KeyMap -Expect '0')
+    Tap-Keys @('1', '2', '.', '5')
+    Start-Sleep -Milliseconds 400
+    Assert-Equal "$Kb/12a 按「123」進數字版面，輸入 12.5" (Read-Field 'trial') '12.5'
+    Save-Shot "$Kb-numbers" | Out-Null
+    Tap-Key 'ZHUYIN'
+    [void](Get-KeyMap -Expect $S.Ni[0])
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    Start-Sleep -Milliseconds 400
+    Assert-Equal "$Kb/12b 數字版面按「注音」回注音頁，可以打字" (Read-Field 'trial') ('12.5' + $ni)
+
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'NUMBERS'
+    [void](Get-KeyMap -Expect '0')
+    Start-Sleep -Milliseconds 400
+    Assert-Equal "$Kb/12c 組字中按「123」：先送出第一個候選字" (Read-Field 'trial') $ni
+    Assert-Equal "$Kb/12d 組字中按「123」後候選列清空" (Get-Cands).Count 0
+
+    $map = Get-KeyMap -Expect '0'
+    Hold-Xy $map['-'][0] $map['-'][1] 800
+    Assert-Equal "$Kb/12e 數字版面長按「-」得到「+」" (Read-Field 'trial') ($ni + '+')
+    Tap-Key 'SYMBOLS'
+    $map = Get-KeyMap -Expect 'NUMBERS'
+    Assert-True "$Kb/12f 數字版面的「符號」鍵到符號頁（有「123」鍵）" ($map.ContainsKey('NUMBERS') -and $map.ContainsKey('ZHUYIN') -and $map.ContainsKey('，')) "keys=$($map.Count)"
+    Save-Shot "$Kb-symbols" | Out-Null
+    Tap-Key 'NUMBERS'
+    $map = Get-KeyMap -Expect '0'
+    Assert-True "$Kb/12g 符號頁的「123」鍵到數字版面" ($map.ContainsKey('0') -and -not $map.ContainsKey('NUMBERS')) "keys=$($map.Count)"
+    Tap-Key 'ZHUYIN'
+    [void](Get-KeyMap -Expect $S.Ni[0])
+    Save-Shot "$Kb-keys" | Out-Null
 
     # 10. Dark mode and landscape screenshots.
     Invoke-Adb shell cmd uimode night yes | Out-Null
@@ -317,12 +358,67 @@ function Test-Keyboard([string]$Kb) {
     }
 }
 
+# The "Hsu key face" setting: letters only. The setting takes effect when the keyboard opens next
+# (the page is not restarted after the choice).
+function Test-HsuLetters {
+    $S = $Spec['hsu']
+    $ni = (Get-Expected 'hsu' $S.NiCode)[0]
+    $hao = (Get-Expected 'hsu' $S.HaoCode)[0]
+    Write-Host '=== hsu letters ==='
+    Clear-Log
+    Use-Keyboard 'dachen'
+    $n = Find-Node (Get-Ui) 'rb_hsu_letters'
+    Assert-True 'hsu-letters/0a 選大千時「許氏鍵面顯示」停用' ($n -and $n.enabled -eq 'false') "enabled=$($n.enabled)"
+    Use-Keyboard 'hsu'
+    $n = Find-Node (Get-Ui) 'rb_hsu_letters'
+    Assert-True 'hsu-letters/0b 選許氏時「許氏鍵面顯示」可用' ($n -and $n.enabled -eq 'true') "enabled=$($n.enabled)"
+    Tap-Id 'rb_hsu_letters'
+    Start-Field 'trial' $S
+    Save-Shot 'hsu-letters' | Out-Null
+
+    Tap-Keys $S.Ni
+    Tap-Keys $S.Hao
+    Tap-Key 'SPACE'
+    Start-Sleep -Milliseconds 500
+    Assert-Equal 'hsu-letters/1 只顯示字母：打「你好」' (Read-Field 'trial') ($ni + $hao)
+
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Start-Sleep -Milliseconds 700
+    $c = Get-Cands
+    Assert-True 'hsu-letters/2a 候選列照常顯示（候選字數與 Kindle 版相同）' ($c -and $c.Count -eq (Get-Expected 'hsu' $S.NiCode).Count) "count=$($c.Count)"
+    if ($c -and $c.Cells.ContainsKey(2)) {
+        Tap-Xy $c.Cells[2][0] $c.Cells[2][1]
+        Start-Sleep -Milliseconds 500
+        Assert-Equal 'hsu-letters/2b 只顯示字母：點第 3 個候選字' (Read-Field 'trial') ((Get-Expected 'hsu' $S.NiCode)[2])
+    } else {
+        Add-Result 'hsu-letters/2b 點候選字' $false 'candidate cells not in the log'
+    }
+
+    # Back to the Zhuyin face: the next open of the keyboard shows it.
+    Use-Keyboard 'hsu'
+    Tap-Id 'rb_hsu_zhuyin'
+    Start-Field 'trial' $S
+    Save-Shot 'hsu-zhuyin-again' | Out-Null
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    Start-Sleep -Milliseconds 400
+    Assert-Equal 'hsu-letters/3 切回注音符號後可以打字' (Read-Field 'trial') $ni
+}
+
 try {
     foreach ($kb in $Keyboards) {
         try {
             Test-Keyboard $kb
         } catch {
             Add-Result "$kb/ERROR 測試中斷" $false $_.Exception.Message
+        }
+    }
+    if ($Keyboards -contains 'hsu') {
+        try {
+            Test-HsuLetters
+        } catch {
+            Add-Result 'hsu-letters/ERROR 測試中斷' $false $_.Exception.Message
         }
     }
 } finally {

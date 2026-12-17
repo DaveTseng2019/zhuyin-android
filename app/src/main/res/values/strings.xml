@@ -1,18 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">注音鍵盤</string>
-    <string name="step1">第一步：啟用輸入法。按下面的按鈕，在清單裡打開「注音鍵盤」。Android 會跳出一則警告，說輸入法可能收集輸入的文字。這是所有第三方輸入法都會有的標準警告。本 App 沒有網路權限，也不記錄輸入內容。</string>
+    <string name="app_name">我的注音</string>
+    <string name="step1">第一步：啟用輸入法。按下面的按鈕，在清單裡打開「我的注音」。Android 會跳出一則警告，說輸入法可能收集輸入的文字。這是所有第三方輸入法都會有的標準警告。本 App 沒有網路權限，也不記錄輸入內容。</string>
     <string name="btn_enable">開啟輸入法設定</string>
-    <string name="step2">第二步：切換到注音鍵盤。點任何輸入框，再按下面的按鈕，選「注音鍵盤」。</string>
+    <string name="step2">第二步：切換到「我的注音」。點任何輸入框，再按下面的按鈕，選「我的注音」。</string>
     <string name="btn_switch">切換輸入法</string>
     <string name="step3">第三步：選擇鍵盤。</string>
     <string name="kb_dachen">大千（標準注音鍵盤）</string>
     <string name="kb_hsu">許氏（字母鍵，鍵上標有注音）</string>
+    <string name="hsu_view">許氏鍵面顯示（只用在許氏鍵盤，下次開啟鍵盤時生效）</string>
+    <string name="hsu_view_zhuyin">注音符號（角落標字母）</string>
+    <string name="hsu_view_letters">只顯示英文字母</string>
     <string name="step4">試打框：點下面的輸入框試打。用 🌐 鍵可以切回原本的鍵盤，長按 🌐 開啟輸入法選單。</string>
     <string name="dbg_restart">（測試用）試打框每次文字改變就重設輸入框</string>
     <string name="result_none">Enter 動作：無</string>
     <string name="hint_trial">試打框</string>
     <string name="hint_search">搜尋框（Enter 會變成搜尋）</string>
     <string name="hint_password">密碼框（直接開符號頁）</string>
-    <string name="hint_number">數字框（直接開符號頁）</string>
+    <string name="hint_number">數字框（直接開數字版面）</string>
 </resources>

@@ -12,7 +12,7 @@ $script:Hints = @{
     trial = '試打框'
     trial_search = '搜尋框（Enter 會變成搜尋）'
     trial_password = '密碼框（直接開符號頁）'
-    trial_number = '數字框（直接開符號頁）'
+    trial_number = '數字框（直接開數字版面）'
 }
 
 # The whole run stops with an error when it takes longer than this (no process is killed).

@@ -45,8 +45,24 @@ class SettingsActivity : Activity() {
         val group = findViewById<RadioGroup>(R.id.rg_keyboard)
         val current = Prefs.keyboard(this)
         findViewById<RadioButton>(if (current == KeyboardType.HSU) R.id.rb_hsu else R.id.rb_dachen).isChecked = true
+        // The Hsu key face choice only means something for the Hsu keyboard: gray it out for Dachen.
+        val hsuGroup = findViewById<RadioGroup>(R.id.rg_hsu_view)
+        val hsuTitle = findViewById<TextView>(R.id.hsu_view_title)
+        findViewById<RadioButton>(
+            if (Prefs.hsuLetters(this)) R.id.rb_hsu_letters else R.id.rb_hsu_zhuyin
+        ).isChecked = true
+        fun showHsuChoice(hsu: Boolean) {
+            hsuGroup.isEnabled = hsu
+            for (i in 0 until hsuGroup.childCount) hsuGroup.getChildAt(i).isEnabled = hsu
+            hsuTitle.alpha = if (hsu) 1f else 0.4f
+        }
+        showHsuChoice(current == KeyboardType.HSU)
         group.setOnCheckedChangeListener { _, id ->
             Prefs.setKeyboard(this, if (id == R.id.rb_hsu) KeyboardType.HSU else KeyboardType.DACHEN)
+            showHsuChoice(id == R.id.rb_hsu)
+        }
+        hsuGroup.setOnCheckedChangeListener { _, id ->
+            Prefs.setHsuLetters(this, id == R.id.rb_hsu_letters)
         }
 
         // Show which Enter action the keyboard ran. Lets you check "Search" on the search box.

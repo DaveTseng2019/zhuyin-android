@@ -6,10 +6,20 @@ import android.content.Context
 object Prefs {
     private const val FILE = "settings"
     private const val KEYBOARD = "keyboard"
+    private const val HSU_VIEW = "hsu_view"
 
     fun keyboard(context: Context): KeyboardType {
         val v = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEYBOARD, "dachen")
         return if (v == "hsu") KeyboardType.HSU else KeyboardType.DACHEN
+    }
+
+    /** Hsu keys show only the letter (no Zhuyin on the keys). Default: false. */
+    fun hsuLetters(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(HSU_VIEW, "zhuyin") == "letters"
+
+    fun setHsuLetters(context: Context, letters: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(HSU_VIEW, if (letters) "letters" else "zhuyin").apply()
     }
 
     fun setKeyboard(context: Context, type: KeyboardType) {

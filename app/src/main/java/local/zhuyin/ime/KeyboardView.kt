@@ -259,25 +259,38 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    /** The text size (dp) a key starts with. Long labels are made smaller to fit (see fitText). */
+    private fun baseSize(key: Key): Float = when {
+        key.size > 0f -> key.size
+        key.kind == KeyKind.ZHUYIN && key.sub != null -> 20f // Hsu: Zhuyin hint is the main text
+        key.kind == KeyKind.ZHUYIN -> 22f
+        key.kind == KeyKind.TEXT -> 20f
+        else -> 15f
+    }
+
+    /** True when the label does not fit the key even at the smallest size (debug log only). */
+    private fun labelClipped(p: Placed): Boolean {
+        val key = p.key
+        val label = if (key.kind == KeyKind.ENTER) enterLabel else key.label
+        if (label.isEmpty() || (key.kind == KeyKind.ZHUYIN && label.any { it in TONES })) return false
+        val maxWidth = p.rect.width() - LABEL_PAD * density
+        fitText(textPaint, label, maxWidth, baseSize(key) * density, 10 * density)
+        return textPaint.measureText(label) > maxWidth + 0.5f
+    }
+
     private fun drawLabel(canvas: Canvas, p: Placed) {
         val key = p.key
         val rect = p.rect
         val dimmed = !usable(key)
         val textColor = if (dimmed) palette.textDim else palette.text
         val label = if (key.kind == KeyKind.ENTER) enterLabel else key.label
-        val isSymbolPageKey = key.kind == KeyKind.TEXT
-        val base = when {
-            key.kind == KeyKind.ZHUYIN && key.sub != null -> 20f // Hsu: Zhuyin hint is the main text
-            key.kind == KeyKind.ZHUYIN -> 22f
-            isSymbolPageKey -> 20f
-            else -> 15f
-        }
+        val base = baseSize(key)
         val shift = if (key.sub != null) 2 * density else 0f
         if (label.isNotEmpty() && key.kind == KeyKind.ZHUYIN && label.any { it in TONES }) {
-            drawWithTone(canvas, rect.centerX(), rect.centerY() + shift, rect.width() - 6 * density, label, base * density, textColor)
+            drawWithTone(canvas, rect.centerX(), rect.centerY() + shift, rect.width() - LABEL_PAD * density, label, base * density, textColor)
         } else if (label.isNotEmpty()) {
             textPaint.color = textColor
-            fitText(textPaint, label, rect.width() - 6 * density, base * density, 10 * density)
+            fitText(textPaint, label, rect.width() - LABEL_PAD * density, base * density, 10 * density)
             val y = rect.centerY() - (textPaint.ascent() + textPaint.descent()) / 2 + shift
             canvas.drawText(label, rect.centerX(), y, textPaint)
         }
@@ -349,6 +362,8 @@ class KeyboardView(context: Context) : View(context) {
             for (p in placed) {
                 Log.d(TAG, "key ${p.key.name} ${(loc[0] + p.rect.centerX()).toInt()} ${(loc[1] + p.rect.centerY()).toInt()}")
             }
+            // Names of the keys whose label is cut off (a label that is too wide even at the smallest size).
+            for (p in placed) if (labelClipped(p)) Log.d(TAG, "clip ${p.key.name} w=${p.rect.width().toInt()}")
             Log.d(TAG, "layout end")
         }
     }
@@ -357,6 +372,9 @@ class KeyboardView(context: Context) : View(context) {
         const val TAG = "ZhuyinKeys"
         const val LONG_PRESS_MS = 450L
         const val REPEAT_MS = 55L
+
+        /** Space (dp, both sides together) kept free at the sides of a label. */
+        private const val LABEL_PAD = 4f
 
         /** Tone marks. They are drawn bigger than the Zhuyin symbols, or they are hard to see. */
         private const val TONES = "ˊˇˋ˙"
