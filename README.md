@@ -1,7 +1,8 @@
 # 我的注音（Android 注音輸入法）
 
-自用的 Android 注音輸入法，目標機型 Galaxy A52s（Android 14）。App 與輸入法清單裡的名稱是「我的注音」。
-有「大千」與「許氏」兩種鍵盤。字典與按鍵對照表取自 Kindle 專案 `koreader-zhuyin`。
+個人用的 Android 注音輸入法，在 Galaxy A52s（Android 14）上實際使用。App 與輸入法清單裡的名稱是「我的注音」。
+有「大千」與「許氏」兩種鍵盤。字典與按鍵對照表取自 Kindle 專案 `koreader-zhuyin`（目前沒有公開；見「建置」一節）。
+沒有上架 Google Play，要自己建置安裝。
 
 - 套件名稱：`local.zhuyin.ime`（沒有改名，所以可以直接更新已安裝的版本）
 - 版本：0.3.1（versionCode 4）
@@ -85,6 +86,8 @@ adb -s <序號> install -r app\build\outputs\apk\debug\app-debug.apk
 4. 在設定頁下方的試打欄位試打。
 
 字典（`dict.txt`）可用 `node tools/gen-dict.mjs <koreader-zhuyin 資料夾>` 重新產生。
+**注意：`koreader-zhuyin` 目前沒有公開。** `dict.txt` 已經放在 repo 裡，所以建置與安裝不需要它。
+只有「重新產生字典」與 `KindleCompareTest`（找不到比對檔就跳過）需要它。
 關聯詞資料（`assoc.txt`）可用 `node tools/gen-assoc.mjs <phrase.occ>` 重新產生。輸入檔是 McBopomofo
 commit `77dd797f…` 的 `Source/Data/phrase.occ`，工具會檢查它的 SHA256，不符就失敗。
 
@@ -123,6 +126,7 @@ powershell -File tests\device\run.ps1 [-Keyboards dachen,hsu]
 - 模擬器已啟動（Android 14，google_apis x86_64，Pixel 6 解析度），debug APK 已安裝。
 - 已產生 Kindle 比對檔（上一節），測試用它當標準答案。
 - 結果寫在 `C:\_NoBak\zhuyin-android\result.txt`，截圖在 `C:\_NoBak\zhuyin-android\shots\`。
+  這是作者電腦上的輸出資料夾，改 `tests\device\lib.ps1` 的 `$script:Out` 就能換位置。
 
 測試項目（大千與許氏各跑一次）：連打「你好」、點第 3 個候選字、滑動候選列再點、展開候選頁再點、
 組字中退格與無組字退格、組字中換輸入框、組字中移動游標、符號頁（數字、逗號、句號、長按）、
@@ -185,7 +189,8 @@ release 版的冒煙測試：`tests\device\release-smoke.ps1`（先用 `-Record`
 - 注音只顯示在候選列，不放進輸入框（避免輸入框失焦後殘留）。因此某些 App 看不到「底線組字」。
 - 橫向時按鍵高度 40 dp（直向 52 dp），為了讓編輯區留得下。
 - 只在 API 34 的模擬器驗證。API 35 以上的邊緣到邊緣行為依 targetSdk 36 的規則寫，沒有實機驗證。
-- 沒有實機測試（本次工作限制：不安裝到實體手機）。實機的多點觸控（手指重疊的真實時間）沒有測，只用 `sendevent` 在模擬器送過。
+- 自動測試只在模擬器跑。實機（Galaxy A52s）是人工試用：打字、候選字、許氏字母鍵面、數字版面、關聯詞、齒輪都正常。
+  實機的多點觸控（手指重疊的真實時間）沒有專門測，只用 `sendevent` 在模擬器送過。
 - release 版用 debug keystore 簽章，不能拿去上架。
 - 「退格後馬上打字」的游標競爭，在修正前的模擬器測試沒有重現（10 次都對）。修正靠邏輯與單元測試（`CursorTrackerTest`）保證，沒有模擬器上的失敗證據。
 - Chrome 網頁輸入框在修正前就能連打「你好」，所以 Chrome 沒有重現輸入框重設的問題；重現靠 debug 版的試打框。
@@ -193,4 +198,5 @@ release 版的冒煙測試：`tests\device\release-smoke.ps1`（先用 `-Record`
 
 ## 授權與來源
 
-字典資料來自 McBopomofo（MIT）。詳見 `NOTICE`。
+本專案的程式碼以 MIT 授權釋出，見 `LICENSE`。
+字典與關聯詞資料來自 McBopomofo（MIT）。詳見 `NOTICE`。

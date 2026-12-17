@@ -20,10 +20,10 @@ Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽�
 ## 第一版不做
 - **整句自動選字**：和 Kindle 版一樣，打字時一次選一個字。0.3.0 已加「關聯詞」：選字後候選列接著顯示可能的下一個字詞（資料 `assoc.txt` 來自 McBopomofo 的 `phrase.occ`），仍然沒有整句自動選字與學習。
 - 英文鍵盤、語音輸入、滑動輸入、記住常用字、雲端同步。
-- 上架 Google Play、公開 repo。
+- 上架 Google Play。（2026-12-17 改成公開 repo，但仍不上架。）
 
 ## 設計
-- 位置 `C:\Learning\zhuyin-android`，本機 git repo，不 push。套件名稱 `local.zhuyin.ime`。
+- 公開的 GitHub repo。套件名稱 `local.zhuyin.ime`。
 - Kotlin，只用 Android 內建 API，不加第三方函式庫。minSdk 26、compileSdk 與 targetSdk 36。
 - 檔案分工：
   - `Engine.kt`：組字與查字，純 Kotlin，不依賴 Android，可以在電腦上跑單元測試。
@@ -53,7 +53,7 @@ Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽�
 
 ## 環境（2026-12-17 查過）
 - 有：JDK 21、Android SDK（platform 36、build-tools 36.0.0 與 37.0.0）、adb、Gradle 9.5.0 與 AGP 9.3.1 的快取。C 槽剩 343 GB。
-- 沒有：Android 模擬器與系統映像，要下載。`sdkmanager` 新版語法用斜線，例如 `system-images/android-34/google_apis/x86_64`（見記憶 `android-sdk-cli-setup`）。
+- 沒有：Android 模擬器與系統映像，要下載。`sdkmanager` 新版語法用斜線，例如 `system-images/android-34/google_apis/x86_64`。
 - 還沒確認：AGP 9.3.1 內建的 Kotlin 能不能直接用；模擬器能不能用這台電腦的硬體加速。第 1、2 項會驗證。
 
 ## 工作清單
@@ -84,11 +84,9 @@ Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽�
 9. 密碼框、搜尋框（Enter 變成搜尋）。
 10. 橫向與深色模式截圖。
 
-## 要使用者做的事
-1. 說「開始做」。
-2. Herdr 分頁跳出信任資料夾的視窗時，按同意。
-3. 第 7 項之前：手機開 USB 偵錯並接上電腦。連不上時，再開「3GPP AT」並重開機（見記憶 `samsung-a52s-adb-debloat`）。
-4. 第 8 項：在手機的設定裡啟用輸入法。Android 會跳出「可能會收集輸入的文字」警告，這是所有第三方輸入法都會有的標準警告。
+## 裝到手機
+1. 手機開 USB 偵錯並接上電腦。Samsung 手機連不上時，再開「3GPP AT」並重開機。
+2. 在手機的設定裡啟用輸入法。Android 會跳出「可能會收集輸入的文字」警告，這是所有第三方輸入法都會有的標準警告。
 
 ## 還原
 手機上移除這個 App，系統就會用回原本的鍵盤。
