@@ -1,19 +1,58 @@
 package local.zhuyin.ime
 
 import android.app.Activity
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.EditText
-import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.TextView
 
+/** Setup page: enable the keyboard, switch to it, choose Dachen or Hsu, and try it. */
 class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        val edit = EditText(this)
-        edit.hint = "試打框"
-        edit.contentDescription = "trial"
-        root.addView(edit)
-        setContentView(root)
+        setContentView(R.layout.activity_settings)
+
+        // Edge to edge (targetSdk 36): keep the content out of the system bars.
+        val root = findViewById<View>(R.id.root)
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(WindowInsets.Type.ime())
+                v.setPadding(i.left, i.top, i.right, maxOf(i.bottom, ime.bottom))
+            }
+            insets
+        }
+
+        findViewById<Button>(R.id.btn_enable).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        }
+        findViewById<Button>(R.id.btn_switch).setOnClickListener {
+            getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+        }
+
+        val group = findViewById<RadioGroup>(R.id.rg_keyboard)
+        val current = Prefs.keyboard(this)
+        findViewById<RadioButton>(if (current == KeyboardType.HSU) R.id.rb_hsu else R.id.rb_dachen).isChecked = true
+        group.setOnCheckedChangeListener { _, id ->
+            Prefs.setKeyboard(this, if (id == R.id.rb_hsu) KeyboardType.HSU else KeyboardType.DACHEN)
+        }
+
+        // Show which Enter action the keyboard ran. Lets you check "Search" on the search box.
+        val result = findViewById<TextView>(R.id.result)
+        val listener = TextView.OnEditorActionListener { _, actionId, _ ->
+            result.text = "Enter 動作：$actionId"
+            true
+        }
+        findViewById<EditText>(R.id.trial_search).setOnEditorActionListener(listener)
+        findViewById<EditText>(R.id.trial_password).setOnEditorActionListener(listener)
+        findViewById<EditText>(R.id.trial_number).setOnEditorActionListener(listener)
     }
 }

@@ -1,0 +1,315 @@
+package local.zhuyin.ime
+
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+
+/** Draws the keys with Canvas. Handles taps, long presses and backspace repeat. */
+class KeyboardView(context: Context) : View(context) {
+    interface Listener {
+        fun onKey(key: Key)
+
+        /** Return true when the long press did something. Then the key is not sent on release. */
+        fun onKeyLongPress(key: Key): Boolean
+    }
+
+    var listener: Listener? = null
+
+    var layout: Layout = Layouts.dachen
+        set(value) {
+            field = value
+            pressed.clear()
+            cancelTimers()
+            requestLayout()
+            invalidate()
+            logKeysSoon()
+        }
+
+    /** Label of the Enter key ("搜尋", "傳送", "換行" ...). */
+    var enterLabel: String = "換行"
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** False in password fields: the key that goes back to Zhuyin is dimmed and does nothing. */
+    var zhuyinEnabled: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    private val density = resources.displayMetrics.density
+    private val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    private val keyHeight = (if (landscape) 40 else 52) * density
+    private val gap = (if (landscape) 3 else 4) * density
+    private val radius = 6 * density
+    private val palette = Palette(context)
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+
+    private class Placed(val key: Key, val rect: RectF)
+
+    private var placed: List<Placed> = emptyList()
+    private var placedWidth = -1
+    private var placedLayout: Layout? = null
+
+    private class Press(var placed: Placed) {
+        var longFired = false
+        var repeating = false
+        var longRunnable: Runnable? = null
+        var repeatRunnable: Runnable? = null
+    }
+
+    private val pressed = HashMap<Int, Press>()
+
+    init {
+        isHapticFeedbackEnabled = true
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val rows = layout.rows.size
+        val h = (rows * keyHeight + (rows + 1) * gap).toInt()
+        setMeasuredDimension(w, h)
+    }
+
+    private fun place() {
+        val w = width
+        if (placedLayout === layout && placedWidth == w) return
+        val out = ArrayList<Placed>()
+        var y = gap
+        for (row in layout.rows) {
+            val total = row.sumOf { it.weight.toDouble() }.toFloat()
+            val avail = w - gap * (row.size + 1)
+            var x = gap
+            for (key in row) {
+                val kw = avail * key.weight / total
+                out.add(Placed(key, RectF(x, y, x + kw, y + keyHeight)))
+                x += kw + gap
+            }
+            y += keyHeight + gap
+        }
+        placed = out
+        placedLayout = layout
+        placedWidth = w
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        logKeysSoon()
+    }
+
+    private fun findKey(x: Float, y: Float): Placed? {
+        place()
+        // The gap belongs to the nearest key, so there are no dead zones between keys.
+        val half = gap / 2
+        var best: Placed? = null
+        var bestDist = Float.MAX_VALUE
+        for (p in placed) {
+            val r = p.rect
+            if (x >= r.left - half && x <= r.right + half && y >= r.top - half && y <= r.bottom + half) {
+                val dx = x - r.centerX()
+                val dy = y - r.centerY()
+                val dist = dx * dx + dy * dy
+                if (dist < bestDist) {
+                    best = p
+                    bestDist = dist
+                }
+            }
+        }
+        return best
+    }
+
+    private fun usable(key: Key): Boolean = when (key.kind) {
+        KeyKind.NONE -> false
+        KeyKind.ZHUYIN_PAGE -> zhuyinEnabled
+        else -> true
+    }
+
+    private fun cancelTimers() {
+        for (p in pressed.values) stopTimers(p)
+    }
+
+    private fun stopTimers(p: Press) {
+        p.longRunnable?.let { handler.removeCallbacks(it) }
+        p.repeatRunnable?.let { handler.removeCallbacks(it) }
+        p.longRunnable = null
+        p.repeatRunnable = null
+    }
+
+    private fun startPress(id: Int, target: Placed) {
+        val press = Press(target)
+        pressed[id] = press
+        if (!usable(target.key)) return
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val key = target.key
+        val wantsLong = key.kind == KeyKind.BACKSPACE || key.longText != null || key.kind == KeyKind.GLOBE
+        if (wantsLong) {
+            val r = Runnable {
+                press.longRunnable = null
+                if (key.kind == KeyKind.BACKSPACE) {
+                    press.longFired = true
+                    press.repeating = true
+                    val repeat = object : Runnable {
+                        override fun run() {
+                            listener?.onKey(key)
+                            press.repeatRunnable = this
+                            handler.postDelayed(this, REPEAT_MS)
+                        }
+                    }
+                    repeat.run()
+                } else if (listener?.onKeyLongPress(key) == true) {
+                    press.longFired = true
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                }
+            }
+            press.longRunnable = r
+            handler.postDelayed(r, LONG_PRESS_MS)
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                val target = findKey(event.getX(i), event.getY(i))
+                if (target != null) startPress(event.getPointerId(i), target)
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    val id = event.getPointerId(i)
+                    val press = pressed[id] ?: continue
+                    val now = findKey(event.getX(i), event.getY(i))
+                    if (now != null && now !== press.placed && !press.longFired) {
+                        // Finger slid to another key: the press moves with it.
+                        stopTimers(press)
+                        pressed.remove(id)
+                        startPress(id, now)
+                        invalidate()
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val i = event.actionIndex
+                val press = pressed.remove(event.getPointerId(i))
+                if (press != null) {
+                    stopTimers(press)
+                    if (!press.longFired && usable(press.placed.key)) listener?.onKey(press.placed.key)
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                cancelTimers()
+                pressed.clear()
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        cancelTimers()
+        pressed.clear()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        place()
+        canvas.drawColor(palette.background)
+        val pressedKeys = pressed.values.map { it.placed.key }
+        for (p in placed) {
+            val key = p.key
+            val isPressed = pressedKeys.any { it === key }
+            val special = key.kind != KeyKind.ZHUYIN && key.kind != KeyKind.TEXT
+            fill.color = when {
+                isPressed && usable(key) -> palette.keyPressed
+                special -> palette.keySpecial
+                else -> palette.key
+            }
+            if (key.kind == KeyKind.NONE) fill.color = palette.keySpecial
+            canvas.drawRoundRect(p.rect, radius, radius, fill)
+            drawLabel(canvas, p)
+        }
+    }
+
+    private fun drawLabel(canvas: Canvas, p: Placed) {
+        val key = p.key
+        val rect = p.rect
+        val dimmed = !usable(key)
+        val textColor = if (dimmed) palette.textDim else palette.text
+        val label = if (key.kind == KeyKind.ENTER) enterLabel else key.label
+        val isSymbolPageKey = key.kind == KeyKind.TEXT
+        val base = when {
+            key.kind == KeyKind.ZHUYIN && key.sub != null -> 20f // Hsu: Zhuyin hint is the main text
+            key.kind == KeyKind.ZHUYIN -> 22f
+            isSymbolPageKey -> 20f
+            else -> 15f
+        }
+        if (label.isNotEmpty()) {
+            textPaint.color = textColor
+            fitText(textPaint, label, rect.width() - 6 * density, base * density, 10 * density)
+            val y = rect.centerY() - (textPaint.ascent() + textPaint.descent()) / 2 +
+                (if (key.sub != null) 2 * density else 0f)
+            canvas.drawText(label, rect.centerX(), y, textPaint)
+        }
+        if (key.sub != null) {
+            subPaint.color = if (key.kind == KeyKind.NONE) palette.textDim else palette.textSub
+            subPaint.textSize = 10 * density
+            canvas.drawText(key.sub, rect.left + 4 * density, rect.top + 12 * density, subPaint)
+        }
+        if (key.longText != null) {
+            subPaint.color = palette.textSub
+            subPaint.textSize = 11 * density
+            canvas.drawText(key.longText, rect.right - 15 * density, rect.top + 14 * density, subPaint)
+        }
+    }
+
+    /** Set the paint size so that [text] fits in [maxWidth]; never below [minSize]. */
+    private fun fitText(paint: Paint, text: String, maxWidth: Float, size: Float, minSize: Float) {
+        paint.textSize = size
+        val w = paint.measureText(text)
+        if (w > maxWidth) paint.textSize = maxOf(minSize, size * maxWidth / w)
+    }
+
+    private fun isDebuggable() = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    private fun logKeysSoon() {
+        if (!isDebuggable()) return
+        post {
+            if (width == 0) return@post
+            place()
+            val loc = IntArray(2)
+            getLocationOnScreen(loc)
+            // Debug build only. Key names and screen coordinates, never typed text.
+            Log.d(TAG, "layout begin")
+            for (p in placed) {
+                Log.d(TAG, "key ${p.key.name} ${(loc[0] + p.rect.centerX()).toInt()} ${(loc[1] + p.rect.centerY()).toInt()}")
+            }
+            Log.d(TAG, "layout end")
+        }
+    }
+
+    companion object {
+        const val TAG = "ZhuyinKeys"
+        const val LONG_PRESS_MS = 450L
+        const val REPEAT_MS = 55L
+    }
+}
