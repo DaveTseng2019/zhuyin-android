@@ -6,7 +6,8 @@
 param(
     [string[]]$Keyboards = @('dachen', 'hsu'),
     [int]$TimeoutSeconds = 3600,
-    [switch]$AssocOnly # only the associated-words tests and the measurement (a quick run)
+    [switch]$AssocOnly, # only the associated-words tests and the measurement (a quick run)
+    [switch]$GearOnly   # only the gear tests (0.3.1)
 )
 
 . "$PSScriptRoot\lib.ps1"
@@ -752,6 +753,149 @@ function Test-Assoc([string]$Kb) {
     Start-Sleep -Milliseconds 800
 }
 
+# ---- The gear on the empty candidate bar (0.3.1) ----
+
+$script:ChromeUrl = 'data:text/html,%3Cinput%20id=a%20style=font-size:40px;width:90%25%3E%3Cbr%3E%3Ctextarea%20id=b%20style=font-size:40px%3E%3C/textarea%3E'
+
+# Tap the first EditText of the system settings search (another app) and wait for the keys of the keyboard $S.
+function Open-OtherAppField($S) {
+    Hide-Keyboard
+    Invoke-Adb shell am start -a android.settings.APP_SEARCH_SETTINGS | Out-Null
+    Start-Sleep -Milliseconds 2500
+    $edit = (Get-Ui).SelectSingleNode("//node[@class='android.widget.EditText']")
+    if (-not $edit) { return $false }
+    $cc = Get-Center $edit
+    Tap-Xy $cc[0] $cc[1]
+    Start-Sleep -Milliseconds 1500
+    [void](Get-KeyMap -Expect $S.Ni[0])
+    return $true
+}
+
+function Test-Gear([string]$Kb) {
+    $S = $Spec[$Kb]
+    $other = if ($Kb -eq 'dachen') { 'hsu' } else { 'dachen' }
+    $O = $Spec[$other]
+    $niOther = (Get-Expected $other $O.NiCode)[0]
+    Write-Host "=== $Kb gear ==="
+    Clear-Log
+    Use-Keyboard $Kb
+    if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
+    [void](Set-AssocSetting $true)
+
+    # 1. The settings page: an empty bar shows the gear, at the left end (52 dp wide cell, so x is about 26 dp).
+    Start-Field 'trial' $S
+    $c = Get-EmptyBar -Key $S.Ni[0]
+    Assert-True "$Kb/G1a 候選列空白：有齒輪（log 的 gear 座標）" ($c -and $c.Count -eq 0 -and $c.Gear[0] -gt 30 -and $c.Gear[0] -lt 130 -and $c.Gear[1] -gt 0) "gear=$($c.Gear -join ',')"
+    Save-Shot "$Kb-gear" | Out-Null
+    Tap-Keys $S.Ni
+    Start-Sleep -Milliseconds 600
+    $c = Get-Cands
+    Assert-True "$Kb/G1b 組字中：沒有齒輪（gear=-1,-1）" ($c -and $c.Count -gt 0 -and $c.Gear[0] -eq -1 -and $c.Gear[1] -eq -1) "gear=$($c.Gear -join ',')"
+    Tap-Key 'SPACE'
+    $c = Wait-Assoc $true
+    Assert-True "$Kb/G1c 有關聯詞時：沒有齒輪" ($c -and $c.Assoc -and $c.Gear[0] -eq -1) "gear=$($c.Gear -join ',')"
+
+    # 2. A password field shows the gear too.
+    Clear-Log
+    Focus-Field 'trial_password'
+    [void](Get-KeyMap -Expect 'ZHUYIN')
+    Start-Sleep -Milliseconds 800
+    $c = Get-Cands
+    Assert-True "$Kb/G2 密碼框：候選列空白，有齒輪" ($c -and $c.Count -eq 0 -and $c.Gear[0] -gt 30) "count=$($c.Count) gear=$($c.Gear -join ',')"
+    Save-Shot "$Kb-gear-password" | Out-Null
+
+    # 3. Another app (the search box of the system settings): no gear while composing or while words show, and a tap
+    #    at that place does nothing there. Then the gear on the empty bar opens the settings page.
+    if (-not (Open-OtherAppField $S)) { Add-Result "$Kb/G3 另一個 App" $false 'no EditText in the settings search'; return }
+    $c = Get-EmptyBar -Key $S.Ni[0]
+    $gear = $c.Gear
+    Assert-True "$Kb/G3a 另一個 App：候選列空白時有齒輪" ($c.Count -eq 0 -and $gear[0] -gt 30) "gear=$($gear -join ',')"
+    Tap-Keys $S.Ni
+    Start-Sleep -Milliseconds 600
+    $c = Get-Cands
+    $n = $c.Count
+    Tap-Xy $gear[0] $gear[1]
+    Start-Sleep -Milliseconds 1500
+    $top = Get-TopActivity
+    $c2 = Get-Cands
+    Assert-True "$Kb/G3b 組字中點齒輪的位置：不開設定頁、鍵盤還在、候選字沒變（$n 個）" ($top -notlike '*SettingsActivity*' -and (Test-KeyboardShown) -and $c2.Count -eq $n) "top=$top shown=$(Test-KeyboardShown) count=$($c2.Count)"
+    Tap-Key 'SPACE'
+    $c = Wait-Assoc $true
+    Assert-True "$Kb/G3c 有關聯詞時沒有齒輪（gear=-1,-1）" ($c -and $c.Assoc -and $c.Gear[0] -eq -1) "gear=$($c.Gear -join ',')"
+    Tap-Xy $gear[0] $gear[1]
+    Start-Sleep -Milliseconds 1500
+    $top = Get-TopActivity
+    Assert-True "$Kb/G3d 有關聯詞時點齒輪的位置：不開設定頁" ($top -notlike '*SettingsActivity*') "top=$top"
+
+    # 3e. A fresh focus drops the words: the gear is back. Tap it.
+    Hide-Keyboard
+    $edit = (Get-Ui).SelectSingleNode("//node[@class='android.widget.EditText']")
+    $cc = Get-Center $edit
+    Tap-Xy $cc[0] $cc[1]
+    Start-Sleep -Milliseconds 1500
+    [void](Get-KeyMap -Expect $S.Ni[0])
+    $c = Get-EmptyBar -Key $S.Ni[0]
+    Assert-True "$Kb/G3e 再點輸入框：關聯詞已清掉，齒輪回來" ($c.Count -eq 0 -and $c.Gear[0] -gt 30) "gear=$($c.Gear -join ',')"
+    Clear-Log
+    Tap-Xy $c.Gear[0] $c.Gear[1]
+    Start-Sleep -Milliseconds 1800
+    $top = Get-TopActivity
+    Assert-True "$Kb/G4a 點齒輪：最上層是 SettingsActivity" ($top -like '*SettingsActivity*') "top=$top"
+    Assert-True "$Kb/G4b 點齒輪：鍵盤已收起" (-not (Test-KeyboardShown)) ''
+    Save-Shot "$Kb-gear-settings" | Out-Null
+
+    # 4. Choose the other keyboard on the settings page, then the trial box: it is the new keyboard.
+    Tap-Id $(if ($other -eq 'hsu') { 'rb_hsu' } else { 'rb_dachen' })
+    Focus-Field 'trial'
+    $map = Get-KeyMap -Expect $O.Ni[0]
+    Assert-True "$Kb/G5a 設定頁改選 $other 後，試打框是新的鍵盤（有鍵 $($O.Ni[0])，沒有鍵 $($S.Ni[0])）" ($map.ContainsKey($O.Ni[0]) -and -not $map.ContainsKey($S.Ni[0])) "keys=$($map.Count)"
+    Clear-Field 'trial'
+    Tap-Keys $O.Ni
+    Tap-Key 'SPACE'
+    Start-Sleep -Milliseconds 500
+    Assert-Equal "$Kb/G5b 新的鍵盤可以打出「你」" (Read-Field 'trial') $niOther
+    # The same in another app.
+    if (Open-OtherAppField $O) {
+        $map = Get-KeyMap -Expect $O.Ni[0]
+        Assert-True "$Kb/G5c 回到另一個 App 的輸入框：也是新的鍵盤" ($map.ContainsKey($O.Ni[0]) -and -not $map.ContainsKey($S.Ni[0])) "keys=$($map.Count)"
+    } else {
+        Add-Result "$Kb/G5c 另一個 App" $false 'no EditText in the settings search'
+    }
+    Invoke-Adb shell input keyevent KEYCODE_HOME | Out-Null
+
+    # 5. A web page in Chrome: the gear opens the settings page there too. First put the first keyboard back.
+    Use-Keyboard $Kb
+    if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
+    Hide-Keyboard
+    $url = $script:ChromeUrl
+    Invoke-Adb shell am force-stop com.android.chrome | Out-Null
+    Invoke-Adb shell "am start -a android.intent.action.VIEW -d '$url' -n com.android.chrome/com.google.android.apps.chrome.Main" | Out-Null
+    Start-Sleep -Milliseconds 5000
+    $in = $null
+    for ($try = 0; $try -lt 4 -and -not $in; $try++) {
+        $in = (Get-Ui).SelectSingleNode("//node[@resource-id='a']")
+        if (-not $in) { Start-Sleep -Milliseconds 2500 }
+    }
+    if (-not $in) {
+        Save-Shot "$Kb-gear-chrome-notfound" | Out-Null
+        Add-Result "$Kb/G6 Chrome 網頁輸入框" $false 'the page input was not found (Chrome first-run page?)'
+    } else {
+        $cc = Get-Center $in
+        Tap-Xy $cc[0] $cc[1]
+        Start-Sleep -Milliseconds 1500
+        [void](Get-KeyMap -Expect $S.Ni[0])
+        $c = Get-EmptyBar -Key $S.Ni[0]
+        Assert-True "$Kb/G6a Chrome：候選列空白時有齒輪" ($c.Count -eq 0 -and $c.Gear[0] -gt 30) "gear=$($c.Gear -join ',')"
+        Save-Shot "$Kb-gear-chrome" | Out-Null
+        Tap-Xy $c.Gear[0] $c.Gear[1]
+        Start-Sleep -Milliseconds 1800
+        $top = Get-TopActivity
+        Assert-True "$Kb/G6b Chrome 點齒輪：最上層是 SettingsActivity、鍵盤已收起" ($top -like '*SettingsActivity*' -and -not (Test-KeyboardShown)) "top=$top"
+    }
+    Invoke-Adb shell input keyevent KEYCODE_HOME | Out-Null
+    Start-Sleep -Milliseconds 800
+}
+
 # Load time of assoc.txt and time of one lookup, from the debug log. Five fresh starts of the process.
 function Measure-Assoc {
     $S = $Spec['dachen']
@@ -790,22 +934,27 @@ function Measure-Assoc {
 try {
     foreach ($kb in $Keyboards) {
         try {
-            if (-not $AssocOnly) { Test-Keyboard $kb }
+            if (-not $AssocOnly -and -not $GearOnly) { Test-Keyboard $kb }
         } catch {
             Add-Result "$kb/ERROR 測試中斷" $false $_.Exception.Message
         }
         try {
-            Test-Assoc $kb
+            if (-not $GearOnly) { Test-Assoc $kb }
         } catch {
             Add-Result "$kb/assoc ERROR 測試中斷" $false $_.Exception.Message
         }
+        try {
+            Test-Gear $kb
+        } catch {
+            Add-Result "$kb/gear ERROR 測試中斷" $false $_.Exception.Message
+        }
     }
     try {
-        Measure-Assoc
+        if (-not $GearOnly) { Measure-Assoc }
     } catch {
         Add-Result 'measure/ERROR 測試中斷' $false $_.Exception.Message
     }
-    if ($Keyboards -contains 'hsu' -and -not $AssocOnly) {
+    if ($Keyboards -contains 'hsu' -and -not $AssocOnly -and -not $GearOnly) {
         try {
             Test-HsuLetters
         } catch {

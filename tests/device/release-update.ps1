@@ -1,12 +1,15 @@
-﻿# Update test: the release APK 0.2.0 is installed, the Hsu keyboard is chosen, then the 0.3.0 release APK is
+﻿# Update test: the old release APK is installed, the Hsu keyboard is chosen, then the new release APK is
 # installed over it with "install -r". The setting, the enabled keyboard and the selected keyboard must stay,
-# and the new option "show associated words" is there and on.
-# The 0.2.0 APK is a copy of the previous release build. Only adb with -s <serial> (see lib.ps1).
+# and the option "show associated words" is there and on (default 0.3.0 -> 0.3.1; 0.2.0 -> 0.3.0 also works).
+# The old APK is a copy of the previous release build. Only adb with -s <serial> (see lib.ps1).
 # This replaces the debug build on the emulator: install the debug APK again before the next debug test.
-# Usage: powershell -File tests\device\release-update.ps1 -Old <0.2.0 apk> -New <0.3.0 apk> [-AppendTo <result.txt>]
+# Usage: powershell -File tests\device\release-update.ps1 -Old <old apk> -New <new apk>
+#          [-OldVersion 0.3.0/3] [-NewVersion 0.3.1/4] [-AppendTo <result.txt>]
 param(
     [Parameter(Mandatory = $true)][string]$Old,
     [Parameter(Mandatory = $true)][string]$New,
+    [string]$OldVersion = '0.3.0/3', # versionName/versionCode of the old APK (checked after the install)
+    [string]$NewVersion = '0.3.1/4', # versionName/versionCode of the new APK
     [string]$AppendTo = '',
     [int]$TimeoutSeconds = 300
 )
@@ -31,18 +34,20 @@ function Get-Checked([string]$Id) {
 try {
     Invoke-Adb uninstall $script:Pkg | Out-Null
     $msg = (Invoke-Adb install $Old) -join ' '
-    Assert-True 'update/1 安裝 0.2.0 release 版' ($msg -match 'Success' -and (Get-Version) -eq '0.2.0/2') "$msg | $(Get-Version)"
+    Assert-True "update/1 安裝舊版 release（$OldVersion）" ($msg -match 'Success' -and (Get-Version) -eq $OldVersion) "$msg | $(Get-Version)"
 
     Invoke-Adb shell ime enable $script:Ime | Out-Null
     Invoke-Adb shell ime set $script:Ime | Out-Null
     Invoke-Adb shell am start -n "$script:Pkg/.SettingsActivity" | Out-Null
     Start-Sleep -Milliseconds 1500
     Tap-Id 'rb_hsu'
-    Assert-Equal 'update/2 0.2.0：選許氏鍵盤' (Get-Checked 'rb_hsu') 'true'
-    Assert-True 'update/2b 0.2.0 沒有「顯示關聯詞」選項' ($null -eq (Find-Node (Get-Ui) 'cb_assoc')) ''
+    Assert-Equal "update/2 舊版（$OldVersion）：選許氏鍵盤" (Get-Checked 'rb_hsu') 'true'
+    if ($OldVersion -like '0.2.*') {
+        Assert-True 'update/2b 0.2.0 沒有「顯示關聯詞」選項' ($null -eq (Find-Node (Get-Ui) 'cb_assoc')) ''
+    }
 
     $msg = (Invoke-Adb install -r $New) -join ' '
-    Assert-True 'update/3 直接 install -r 更新成 0.3.0（versionCode 3）' ($msg -match 'Success' -and (Get-Version) -eq '0.3.0/3') "$msg | $(Get-Version)"
+    Assert-True "update/3 直接 install -r 更新成 $NewVersion" ($msg -match 'Success' -and (Get-Version) -eq $NewVersion) "$msg | $(Get-Version)"
 
     Invoke-Adb shell am start -n "$script:Pkg/.SettingsActivity" | Out-Null
     Start-Sleep -Milliseconds 1500

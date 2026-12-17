@@ -163,7 +163,10 @@ function Get-Cands([int]$WaitMs = 3000) {
         $idx = -1
         for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match 'cands count=') { $idx = $i; break } }
         if ($idx -ge 0) {
-            $m = [regex]::Match($lines[$idx], 'count=(\d+) shown=(\d+) expand=(-?\d+),(-?\d+)( assoc=(\d))?')
+            $m = [regex]::Match($lines[$idx], 'count=(\d+) shown=(\d+) expand=(-?\d+),(-?\d+)( assoc=(\d))?( gear=(-?\d+),(-?\d+))?')
+            # gear=-1,-1: the bar shows no gear (a Zhuyin is being typed, or candidates / words show).
+            $gx = if ($m.Groups[8].Success) { [int]$m.Groups[8].Value } else { -1 }
+            $gy = if ($m.Groups[9].Success) { [int]$m.Groups[9].Value } else { -1 }
             $cells = @{}
             for ($i = $idx + 1; $i -lt $lines.Count; $i++) {
                 $c = [regex]::Match($lines[$i], 'ZhuyinKeys: cand (\d+) (-?\d+) (-?\d+)$')
@@ -173,6 +176,7 @@ function Get-Cands([int]$WaitMs = 3000) {
                 Count = [int]$m.Groups[1].Value; Shown = [int]$m.Groups[2].Value
                 Expand = @([int]$m.Groups[3].Value, [int]$m.Groups[4].Value); Cells = $cells
                 Assoc = ($m.Groups[6].Value -eq '1')   # true: the bar shows associated words
+                Gear = @($gx, $gy)                     # screen pixels of the gear, or -1,-1 when there is none
             }
         }
         Start-Sleep -Milliseconds 250
@@ -447,4 +451,28 @@ function Get-NodeText([string]$Id) {
     $n = Find-Node (Get-Ui) $Id
     if (-not $n) { return $null }
     return $n.text
+}
+
+# The activity that has the focus now, e.g. "local.zhuyin.ime/.SettingsActivity". Empty when it cannot be read.
+function Get-TopActivity {
+    $d = (Invoke-Adb shell dumpsys activity activities) -join "`n"
+    $m = [regex]::Match($d, 'topResumedActivity=ActivityRecord\{\S+ \S+ (\S+)')
+    if (-not $m.Success) { $m = [regex]::Match($d, 'mResumedActivity: ActivityRecord\{\S+ \S+ (\S+)') }
+    return $m.Groups[1].Value
+}
+
+# Make the bar empty (a key and Backspace) so that the debug log is written again, then wait for a state with
+# no candidates. Returns the state (Gear = screen pixels of the gear, -1,-1 when there is none).
+function Get-EmptyBar([int]$WaitMs = 4000, [string]$Key = '') {
+    if ($Key) {
+        Tap-Key $Key
+        Tap-Key 'BACKSPACE'
+    }
+    $deadline = (Get-Date).AddMilliseconds($WaitMs)
+    do {
+        $c = Get-Cands -WaitMs 500
+        if ($c -and $c.Count -eq 0) { return $c }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    return $c
 }

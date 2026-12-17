@@ -1,5 +1,6 @@
 package local.zhuyin.ime
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -368,6 +369,19 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         pg.visibility = if (open) View.VISIBLE else View.INVISIBLE
         kb.visibility = if (open) View.INVISIBLE else View.VISIBLE
         bar?.expanded = open
+    }
+
+    /**
+     * The gear on the empty candidate bar: close the keyboard and open the settings page. The settings page
+     * is where the keyboard (Dachen or Hsu) is chosen; onStartInputView reads the choice again.
+     */
+    override fun onSettings() {
+        debugLog("settings open")
+        requestHideSelf(0)
+        startActivity(
+            Intent(this, SettingsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
     }
 
     private fun showPage(page: Page) {

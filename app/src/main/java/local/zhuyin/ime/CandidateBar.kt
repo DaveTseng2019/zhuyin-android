@@ -21,6 +21,8 @@ class CandidateBar(context: Context) : View(context) {
     interface Listener {
         fun onPick(index: Int)
         fun onToggleExpand()
+        /** The gear at the left end of an empty bar was tapped. */
+        fun onSettings()
     }
 
     var listener: Listener? = null
@@ -32,6 +34,7 @@ class CandidateBar(context: Context) : View(context) {
     private val minCell = 48 * density
     private val cellPad = 10 * density
     private val buttonWidth = 48 * density
+    private val gearWidth = 52 * density
     private val palette = Palette(context)
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -45,6 +48,8 @@ class CandidateBar(context: Context) : View(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint().apply { strokeWidth = density }
     private val arrow = Path()
+    private val gear = Path()
+    private var gearPressed = false
 
     private var preedit: String = ""
     private var highlightFirst = true
@@ -64,10 +69,18 @@ class CandidateBar(context: Context) : View(context) {
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
             scroller.forceFinished(true)
+            if (showGear() && e.x < gearWidth) {
+                gearPressed = true
+                invalidate()
+            }
             return true
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (showGear()) {
+                if (e.x < gearWidth) listener?.onSettings()
+                return true
+            }
             if (candidates.isEmpty()) return false
             if (e.x >= width - buttonWidth) {
                 listener?.onToggleExpand()
@@ -89,6 +102,9 @@ class CandidateBar(context: Context) : View(context) {
             return true
         }
     })
+
+    /** The gear shows only when the bar has nothing else: no Zhuyin and no candidates or associated words. */
+    private fun showGear(): Boolean = preedit.isEmpty() && candidates.isEmpty()
 
     private fun areaLeft(): Float = if (preedit.isEmpty()) 0f else preeditPaint.measureText(preedit) + 2 * cellPad
     private fun areaRight(): Float = width - buttonWidth
@@ -145,21 +161,69 @@ class CandidateBar(context: Context) : View(context) {
             scrollPos = 0f
         }
         if (candidates.isEmpty()) expanded = false
+        if (!showGear()) gearPressed = false
         invalidate()
         logCandidatesSoon()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // The first log of a new bar comes before it has a width: write it again now.
+        logCandidatesSoon()
+    }
+
+    /** An 8-tooth gear: outer radius [r] (the tooth tips), a hole in the middle. Even-odd fill. */
+    private fun buildGear(cx: Float, cy: Float, r: Float) {
+        val root = r * 0.77f
+        gear.reset()
+        gear.fillType = Path.FillType.EVEN_ODD
+        for (i in 0 until 8) {
+            val a = i * Math.PI / 4
+            // Each tooth: a trapezoid from the root circle out to the tip circle.
+            val pts = arrayOf(
+                doubleArrayOf(root.toDouble(), a - Math.toRadians(16.0)),
+                doubleArrayOf(r.toDouble(), a - Math.toRadians(10.0)),
+                doubleArrayOf(r.toDouble(), a + Math.toRadians(10.0)),
+                doubleArrayOf(root.toDouble(), a + Math.toRadians(16.0)),
+            )
+            for ((j, p) in pts.withIndex()) {
+                val x = cx + (p[0] * Math.cos(p[1])).toFloat()
+                val y = cy + (p[0] * Math.sin(p[1])).toFloat()
+                if (i == 0 && j == 0) gear.moveTo(x, y) else gear.lineTo(x, y)
+            }
+        }
+        gear.close()
+        gear.addCircle(cx, cy, r * 0.32f, Path.Direction.CW)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), barHeight)
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val handled = gestures.onTouchEvent(event)
+        if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) && gearPressed) {
+            gearPressed = false
+            invalidate()
+        }
+        return handled
+    }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(palette.background)
         val h = height.toFloat()
         val left = areaLeft()
         val right = areaRight()
+        if (showGear()) {
+            if (gearPressed) {
+                // Same pressed look as a candidate that Space would send.
+                fill.color = palette.firstCandidate
+                canvas.drawRoundRect(RectF(2 * density, 4 * density, gearWidth - 2 * density, h - 4 * density), 8 * density, 8 * density, fill)
+            }
+            fill.color = palette.textSub
+            buildGear(gearWidth / 2, h / 2, 11 * density)
+            canvas.drawPath(gear, fill)
+        }
         if (preedit.isNotEmpty()) {
             preeditPaint.color = palette.accent
             val y = h / 2 - (preeditPaint.ascent() + preeditPaint.descent()) / 2
@@ -206,19 +270,21 @@ class CandidateBar(context: Context) : View(context) {
         if (!isDebuggable()) return
         post {
             if (width == 0) return@post
-            if (candidates.isEmpty()) {
-                Log.d(KeyboardView.TAG, "cands count=0 shown=0 expand=0,0 assoc=0")
-                return@post
-            }
             val loc = IntArray(2)
             getLocationOnScreen(loc)
+            // Where the gear is (screen pixels), or -1,-1 when the bar does not show it.
+            val gearAt = if (showGear()) "${loc[0] + (gearWidth / 2).toInt()},${loc[1] + height / 2}" else "-1,-1"
+            if (candidates.isEmpty()) {
+                Log.d(KeyboardView.TAG, "cands count=0 shown=0 expand=0,0 assoc=0 gear=$gearAt")
+                return@post
+            }
             // Debug build only. Index, coordinates and count; never the characters.
             val cy = loc[1] + height / 2
             val shown = candidates.indices.filter {
                 val x = areaLeft() + cellStarts[it] - scrollPos
                 x >= areaLeft() && x + cellWidths[it] <= areaRight()
             }
-            Log.d(KeyboardView.TAG, "cands count=${candidates.size} shown=${shown.size} expand=${loc[0] + (width - buttonWidth / 2).toInt()},$cy assoc=${if (highlightFirst) 0 else 1}")
+            Log.d(KeyboardView.TAG, "cands count=${candidates.size} shown=${shown.size} expand=${loc[0] + (width - buttonWidth / 2).toInt()},$cy assoc=${if (highlightFirst) 0 else 1} gear=$gearAt")
             for (i in shown.take(12)) {
                 val cx = loc[0] + (areaLeft() + cellStarts[i] + cellWidths[i] / 2 - scrollPos).toInt()
                 Log.d(KeyboardView.TAG, "cand $i $cx $cy")

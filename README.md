@@ -4,7 +4,7 @@
 有「大千」與「許氏」兩種鍵盤。字典與按鍵對照表取自 Kindle 專案 `koreader-zhuyin`。
 
 - 套件名稱：`local.zhuyin.ime`（沒有改名，所以可以直接更新已安裝的版本）
-- 版本：0.3.0（versionCode 3）
+- 版本：0.3.1（versionCode 4）
 - 語言：Kotlin。沒有第三方函式庫。
 - minSdk 26，compileSdk 與 targetSdk 36。
 - 沒有 INTERNET 權限（AndroidManifest 沒有任何 `uses-permission`）。
@@ -28,6 +28,8 @@
   - 展開頁可以放不同寬度的詞（單字仍是一格）。點任何一個字或詞之後，展開頁都會收起。
   - 設定頁的核取方塊「顯示關聯詞」，預設開啟，下次開啟鍵盤時生效。
   - 選字方式維持左右滑動與展開頁（沒有改成 Kindle 版的「…」換下一批；2026-12-17 使用者確認）。
+- 設定齒輪（0.3.1）：候選列空白時（沒有組字、沒有候選字或關聯詞），最左邊有一個齒輪；點它會收起鍵盤並開啟設定頁，
+  在那裡改選大千或許氏，回到任何 App 的輸入框就是新的鍵盤。有組字或關聯詞時不顯示，也不能點；密碼框也有齒輪。
 - 符號頁：數字、全形標點、括號、常用半形符號。
 - 數字版面：大按鍵（28 sp），全部半形。`1 2 3 ⌫`、`4 5 6 -`（長按 `+`）、`7 8 9 /`（長按 `*`）、
   `. 0 , :`（長按 `%` `#` `=`），最下列是注音、符號、🌐、空白、Enter。
@@ -137,6 +139,12 @@ powershell -File tests\device\run.ps1 [-Keyboards dachen,hsu]
 debug log 的 `cands …` 行最後多了 ` assoc=0|1`（1＝候選列顯示的是關聯詞）；展開頁開啟時另輸出 `pitem` 行（每個項目的座標與佔幾欄）。
 截圖：`tests\device\assoc-shots.ps1`（候選列淺色、深色、density 480、展開頁、設定頁新選項）。
 
+0.3.1 加的齒輪測試（每種鍵盤各一次，`-GearOnly` 只跑這一組）：候選列空白時 log 有齒輪座標（`cands …` 行最後多了 ` gear=x,y`，沒有齒輪時 `gear=-1,-1`）；
+組字中與有關聯詞時沒有齒輪，點那個位置不會開設定頁（最上層 Activity 仍是原 App、鍵盤還在）；密碼框有齒輪；
+在另一個 App（系統設定的搜尋框）與 Chrome 網頁輸入框點齒輪，最上層是 `SettingsActivity`、鍵盤已收起；
+在設定頁改選另一種鍵盤，回到試打框與另一個 App 的輸入框都是新的鍵盤，可以打出「你」。
+截圖：`tests\device\gear-shots.ps1`（空白候選列的齒輪：淺色、深色、density 480，另存放大 2 倍的裁切圖 `gear-*-bar.png`）。
+
 座標來自 debug 版的 log（鍵名與座標），測試不寫死座標。
 測試失敗要照實寫進 `result.txt`，不要為了通過而改測試。
 
@@ -158,8 +166,9 @@ powershell -File tests\device\fixes.ps1 [-Label before|after] [-Only 1,2,3,4] [-
 大千、許氏（兩種鍵面）、符號頁、數字版面各截一張，並讀 debug log 裡的 `clip` 行（標字比按鍵寬、縮到最小字級仍放不下的鍵）。
 結束時一定 `wm density reset`。截圖在 `C:\_NoBak\zhuyin-android\shots\d480-*.png`。
 
-更新測試：`tests\device\release-update.ps1 -Old <0.2.0 的 release APK> -New <0.3.0 的 release APK>`。
-先裝舊版、選許氏，再用 `install -r` 更新，確認版本、鍵盤選擇、輸入法啟用與選用都還在，新選項「顯示關聯詞」預設開啟。
+更新測試：`tests\device\release-update.ps1 -Old <舊版 release APK> -New <新版 release APK>`（預設 0.3.0/3 更新成 0.3.1/4；
+版本字串用 `-OldVersion`、`-NewVersion` 改，0.2.0 更新成 0.3.0 也可以）。
+先裝舊版、選許氏，再用 `install -r` 更新，確認版本、鍵盤選擇、輸入法啟用與選用都還在，「顯示關聯詞」預設開啟。
 簽章相同（同一把 debug keystore）才能這樣更新。這個腳本會把模擬器上的 debug 版換成 release 版。
 
 release 版的冒煙測試：`tests\device\release-smoke.ps1`（先用 `-Record` 在 debug 版記下按鍵座標，
