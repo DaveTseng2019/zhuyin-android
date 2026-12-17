@@ -163,7 +163,7 @@ function Get-Cands([int]$WaitMs = 3000) {
         $idx = -1
         for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match 'cands count=') { $idx = $i; break } }
         if ($idx -ge 0) {
-            $m = [regex]::Match($lines[$idx], 'count=(\d+) shown=(\d+) expand=(-?\d+),(-?\d+)')
+            $m = [regex]::Match($lines[$idx], 'count=(\d+) shown=(\d+) expand=(-?\d+),(-?\d+)( assoc=(\d))?')
             $cells = @{}
             for ($i = $idx + 1; $i -lt $lines.Count; $i++) {
                 $c = [regex]::Match($lines[$i], 'ZhuyinKeys: cand (\d+) (-?\d+) (-?\d+)$')
@@ -172,6 +172,7 @@ function Get-Cands([int]$WaitMs = 3000) {
             return @{
                 Count = [int]$m.Groups[1].Value; Shown = [int]$m.Groups[2].Value
                 Expand = @([int]$m.Groups[3].Value, [int]$m.Groups[4].Value); Cells = $cells
+                Assoc = ($m.Groups[6].Value -eq '1')   # true: the bar shows associated words
             }
         }
         Start-Sleep -Milliseconds 250
@@ -193,6 +194,71 @@ function Get-PageInfo([int]$WaitMs = 3000) {
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
     return $null
+}
+
+# Items of the expanded page (centers on the screen, columns taken), from the log written when the page opens.
+# Returns @{ <index> = @(x, y, span) }. Waits until the log has a "page cell0" line newer than -After lines.
+function Get-PageItems([int]$WaitMs = 3000) {
+    $deadline = (Get-Date).AddMilliseconds($WaitMs)
+    do {
+        $lines = Get-LogLines
+        $idx = -1
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match 'page cell0 ') { $idx = $i; break } }
+        if ($idx -ge 0) {
+            $items = @{}
+            for ($i = $idx + 1; $i -lt $lines.Count; $i++) {
+                $c = [regex]::Match($lines[$i], 'ZhuyinKeys: pitem (\d+) (-?\d+) (-?\d+) span=(\d+)$')
+                if ($c.Success) { $items[[int]$c.Groups[1].Value] = @([int]$c.Groups[2].Value, [int]$c.Groups[3].Value, [int]$c.Groups[4].Value) } else { break }
+            }
+            if ($items.Count -gt 0) { return $items }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    return @{}
+}
+
+# Associated words that must follow ONE character (a context of one character), read from assoc.txt of the repo.
+# Same rules as AssocTable.lookup for one character: noise tails (2+ characters, ending in a weak character,
+# and the tail without it is listed too) are left out.
+$script:AssocLines = $null
+function Get-AssocExpected([string]$Ch) {
+    if (-not $script:AssocLines) {
+        $script:AssocLines = @{}
+        $f = Join-Path $PSScriptRoot '..\..\app\src\main\assets\assoc.txt'
+        foreach ($line in [System.IO.File]::ReadAllLines($f, [System.Text.Encoding]::UTF8)) {
+            if ($line.Length -eq 0 -or $line[0] -eq '#') { continue }
+            $p = $line.Split("`t")
+            if ($p.Count -eq 2) { $script:AssocLines[$p[0]] = $p[1] }
+        }
+    }
+    if (-not $script:AssocLines.ContainsKey($Ch)) { return ,@() }
+    $tails = $script:AssocLines[$Ch].Split(' ')
+    $set = @{}
+    foreach ($t in $tails) { $set[$t] = $true }
+    $weak = @('的', '在', '有', '會', '了', '也', '和')
+    $out = New-Object System.Collections.ArrayList
+    foreach ($t in $tails) {
+        $cs = @(Split-Chars $t)
+        if ($cs.Count -ge 2 -and ($weak -contains $cs[$cs.Count - 1]) -and $set.ContainsKey((($cs[0..($cs.Count - 2)]) -join ''))) { continue }
+        [void]$out.Add($t)
+        if ($out.Count -ge 60) { break }
+    }
+    return ,@($out)
+}
+
+# True when the last "page open=" line of the log says the page is open (1) or closed (0). $null: no such line.
+function Get-PageOpen {
+    $lines = Get-LogLines
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+        $m = [regex]::Match($lines[$i], 'ZhuyinKeys: page open=(\d)')
+        if ($m.Success) { return ($m.Groups[1].Value -eq '1') }
+    }
+    return $null
+}
+
+# Debug log numbers of the associated words: "assoc load ms=..", "assoc lookup ms=.. words=..".
+function Get-AssocLog([string]$Kind) {
+    @(Get-LogLines | Where-Object { $_ -match "ZhuyinKeys: assoc $Kind " })
 }
 
 # ---- Expected candidates from the Kindle version's table (made by tools/kindle-compare.lua) ----

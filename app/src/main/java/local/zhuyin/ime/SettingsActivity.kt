@@ -65,6 +65,11 @@ class SettingsActivity : Activity() {
             Prefs.setHsuLetters(this, id == R.id.rb_hsu_letters)
         }
 
+        // Associated words (default on). The keyboard reads the setting when it opens next.
+        val assocBox = findViewById<CheckBox>(R.id.cb_assoc)
+        assocBox.isChecked = Prefs.assocEnabled(this)
+        assocBox.setOnCheckedChangeListener { _, on -> Prefs.setAssocEnabled(this, on) }
+
         // Show which Enter action the keyboard ran. Lets you check "Search" on the search box.
         val result = findViewById<TextView>(R.id.result)
         val listener = TextView.OnEditorActionListener { _, actionId, _ ->

@@ -11,6 +11,7 @@
     <string name="hsu_view">許氏鍵面顯示（只用在許氏鍵盤，下次開啟鍵盤時生效）</string>
     <string name="hsu_view_zhuyin">注音符號（角落標字母）</string>
     <string name="hsu_view_letters">只顯示英文字母</string>
+    <string name="assoc_option">顯示關聯詞（選字後接著顯示可能的下一個字詞）</string>
     <string name="step4">試打框：點下面的輸入框試打。用 🌐 鍵可以切回原本的鍵盤，長按 🌐 開啟輸入法選單。</string>
     <string name="dbg_restart">（測試用）試打框每次文字改變就重設輸入框</string>
     <string name="result_none">Enter 動作：無</string>

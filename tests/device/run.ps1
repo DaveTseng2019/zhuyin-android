@@ -1,11 +1,12 @@
 ﻿# Emulator test run for the Zhuyin keyboard. Uses only adb, always with -s <serial> (see lib.ps1).
 # Needs: the debug APK installed on the emulator, and the Kindle oracle files from
 #   luajit tools/kindle-compare.lua <koreader-zhuyin dir> <out dir>      (see README)
-# Usage: powershell -File tests\device\run.ps1 [-Keyboards dachen,hsu] [-TimeoutSeconds 2400]
+# Usage: powershell -File tests\device\run.ps1 [-Keyboards dachen,hsu] [-TimeoutSeconds 3600] [-AssocOnly]
 # Output: <out dir>\result.txt, screenshots in <out dir>\shots
 param(
     [string[]]$Keyboards = @('dachen', 'hsu'),
-    [int]$TimeoutSeconds = 2400
+    [int]$TimeoutSeconds = 3600,
+    [switch]$AssocOnly # only the associated-words tests and the measurement (a quick run)
 )
 
 . "$PSScriptRoot\lib.ps1"
@@ -21,12 +22,16 @@ $Spec = @{
         Hao = @('ㄏ', 'ㄠ', 'ˇ'); HaoCode = 'cl3'; HaoShown = 'ㄏㄠˇ'
         Many = @('ㄧ', 'ˋ'); ManyCode = 'u4'
         Many1Code = 'u'
+        Jin = @('ㄐ', 'ㄧ', 'ㄣ'); JinCode = 'rup'
+        Tian = @('ㄊ', 'ㄧ', 'ㄢ'); TianCode = 'wu0'
     }
     hsu = @{
         Ni = @('n', 'e', 'f'); NiCode = 'nef'; NiShown = 'ㄋㄧˇ'
         Hao = @('h', 'w', 'f'); HaoCode = 'hwf'; HaoShown = 'ㄏㄠˇ'
         Many = @('e', 'j'); ManyCode = 'ej'
         Many1Code = 'e'
+        Jin = @('j', 'e', 'n'); JinCode = 'jen'
+        Tian = @('t', 'e', 'm'); TianCode = 'tem'
     }
 }
 
@@ -107,6 +112,10 @@ function Test-Keyboard([string]$Kb) {
         Tap-Xy $x $yy
         Start-Sleep -Milliseconds 600
         Assert-Equal "$Kb/4 展開候選頁後再點（第 $($j + 1) 個）" (Read-Field 'trial') $many[$j]
+        # New in 0.3.0: a tap on any character closes the page (after a character comes the list of associated
+        # words, so the list is not empty and the page would stay open).
+        Start-Sleep -Milliseconds 400
+        Assert-True "$Kb/4b 點選候選字之後展開頁收起（log 的 page open=0）" ((Get-PageOpen) -eq $false) "open=$(Get-PageOpen)"
     } else {
         Add-Result "$Kb/4 展開候選頁後再點" $false 'no candidate state in the log'
     }
@@ -406,15 +415,397 @@ function Test-HsuLetters {
     Assert-Equal 'hsu-letters/3 切回注音符號後可以打字' (Read-Field 'trial') $ni
 }
 
+# ---- Associated words (0.3.0) ----
+
+# Wait until the bar shows associated words (-Want $true) or nothing (-Want $false). Returns the last state read.
+function Wait-Assoc([bool]$Want, [int]$WaitMs = 3000) {
+    $deadline = (Get-Date).AddMilliseconds($WaitMs)
+    do {
+        $c = Get-Cands -WaitMs 500
+        if ($c) {
+            if ($Want -and $c.Count -gt 0 -and $c.Assoc) { return $c }
+            if (-not $Want -and $c.Count -eq 0) { return $c }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    return (Get-Cands -WaitMs 500)
+}
+
+# Make the "show associated words" box on the settings page checked or not. Returns the state read back.
+function Set-AssocSetting([bool]$On) {
+    $n = Find-Node (Get-Ui) 'cb_assoc'
+    if (-not $n) { throw 'cb_assoc not on screen' }
+    if (($n.checked -eq 'true') -ne $On) { Tap-Id 'cb_assoc' }
+    $n = Find-Node (Get-Ui) 'cb_assoc'
+    return ($n.checked -eq 'true')
+}
+
+# Tap a list of screen points one after the other in one adb shell call (no pause in between).
+function Send-Taps([object[]]$Points) {
+    $lines = foreach ($p in $Points) { "input tap $($p[0]) $($p[1])" }
+    $f = "$script:Out\assoc-fast.sh"
+    [System.IO.File]::WriteAllText($f, (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    Invoke-Adb push $f /data/local/tmp/assoc-fast.sh | Out-Null
+    Invoke-Adb shell sh /data/local/tmp/assoc-fast.sh | Out-Null
+}
+
+# Tap the first associated word [Count] times, slowly. Returns the texts of the field after each tap.
+$script:AssocThree = ''
+function Tap-FirstWord([int]$Count) {
+    $texts = @()
+    for ($i = 0; $i -lt $Count; $i++) {
+        $c = Wait-Assoc $true
+        if (-not ($c -and $c.Cells.ContainsKey(0))) { throw 'no associated word to tap' }
+        Tap-Xy $c.Cells[0][0] $c.Cells[0][1]
+        Start-Sleep -Milliseconds 500
+        $texts += (Read-Field 'trial')
+    }
+    return ,$texts
+}
+
+function Test-Assoc([string]$Kb) {
+    $S = $Spec[$Kb]
+    $ni = (Get-Expected $Kb $S.NiCode)[0]
+    $hao = (Get-Expected $Kb $S.HaoCode)[0]
+    $jin = (Get-Expected $Kb $S.JinCode)[0]
+    $tian = (Get-Expected $Kb $S.TianCode)[0]
+    $exp = Get-AssocExpected $ni   # the words that follow the one character 你 (from assoc.txt, same rules)
+    Write-Host "=== $Kb assoc (expected after 你: $($exp.Count) words) ==="
+    Assert-True "$Kb/A0a assoc.txt 在「你」之後有關聯詞（測試的標準答案）" ($exp.Count -ge 6 -and $exp[0] -ceq '們') "count=$($exp.Count)"
+    Clear-Log
+    Use-Keyboard $Kb
+    if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
+    $on = Set-AssocSetting $true
+    Assert-True "$Kb/A0b 設定頁「顯示關聯詞」開啟" $on ''
+    Save-Shot "$Kb-settings-assoc" | Out-Null
+
+    # 1. Type a character with Space: the bar shows words. Tap the first one.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    Start-Sleep -Milliseconds 500
+    $c = Wait-Assoc $true
+    Assert-True "$Kb/A1a 打「ㄋㄧˇ」按空白：候選列是關聯詞" ($c -and $c.Count -gt 0 -and $c.Assoc) "count=$($c.Count) assoc=$($c.Assoc)"
+    Save-Shot "$Kb-assoc-bar" | Out-Null
+    if ($c -and $c.Cells.ContainsKey(0)) {
+        Tap-Xy $c.Cells[0][0] $c.Cells[0][1]
+        Start-Sleep -Milliseconds 600
+        Assert-Equal "$Kb/A1b 點第一個關聯詞：輸入框是「你們」" (Read-Field 'trial') ($ni + $exp[0])
+        $c = Wait-Assoc $true
+        Assert-True "$Kb/A1c 點了關聯詞之後，候選列仍有關聯詞" ($c -and $c.Count -gt 0 -and $c.Assoc) "count=$($c.Count)"
+    } else {
+        Add-Result "$Kb/A1b 點第一個關聯詞" $false 'candidate cells not in the log'
+    }
+
+    # 2. Tap the first word three times, then type a Zhuyin at once. Slow run first (reads the text each time),
+    #    then the same without pauses: the result must be the same, with no lost character.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    $c0 = Wait-Assoc $true
+    $y0 = $c0.Cells[0][1] # row of the bar
+    $texts = Tap-FirstWord 3
+    $three = $texts[2]
+    $grows = ($texts[0].StartsWith($ni) -and $texts[1].StartsWith($texts[0]) -and $texts[2].StartsWith($texts[1]) -and $texts[1].Length -gt $texts[0].Length -and $texts[2].Length -gt $texts[1].Length)
+    Assert-True "$Kb/A2a 連點三次關聯詞（慢）：每次都接在後面，前面的字不變" $grows "len=$($texts[0].Length),$($texts[1].Length),$($texts[2].Length)"
+    $script:AssocThree = $three
+    Start-Field 'trial' $S
+    $map = Get-KeyMap
+    # The first cell starts at the left edge of the bar and is at least 48 dp wide: x = 40 px is inside it.
+    $fast = @()
+    foreach ($n in $S.Ni) { $fast += ,$map[$n] }
+    $fast += ,$map['SPACE']
+    for ($i = 0; $i -lt 3; $i++) { $fast += ,@(40, $y0) }
+    foreach ($n in $S.Hao) { $fast += ,$map[$n] }
+    $fast += ,$map['SPACE']
+    Send-Taps $fast
+    Start-Sleep -Milliseconds 1000
+    Assert-Equal "$Kb/A2b 連點三次關聯詞後馬上打注音（同一個 shell，沒有等待）：沒有掉字" (Read-Field 'trial') ($three + $hao)
+
+    # 3. Space while words show: a space is typed and the words are gone.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    [void](Wait-Assoc $true)
+    Tap-Key 'SPACE'
+    Start-Sleep -Milliseconds 500
+    Assert-Equal "$Kb/A3a 有關聯詞時按空白：輸入一個空白，沒有選到關聯詞" (Read-Field 'trial') ($ni + ' ')
+    $c = Wait-Assoc $false
+    Assert-Equal "$Kb/A3b 按空白之後關聯詞消失" $c.Count 0
+
+    # 4. Backspace while words show.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    [void](Wait-Assoc $true)
+    Tap-Key 'BACKSPACE'
+    Start-Sleep -Milliseconds 500
+    Assert-Equal "$Kb/A4a 有關聯詞時按退格：刪掉一個字" (Read-Field 'trial') ''
+    $c = Wait-Assoc $false
+    Assert-Equal "$Kb/A4b 退格之後關聯詞消失" $c.Count 0
+
+    # 5. 今, then 天 without choosing in between (auto send). While 天 is composed the bar shows characters.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Jin
+    Tap-Keys $S.Tian
+    Start-Sleep -Milliseconds 600
+    $c = Get-Cands
+    Assert-True "$Kb/A5a 自動送出後馬上又在組字：先顯示候選字，不是關聯詞" ($c -and $c.Count -gt 0 -and -not $c.Assoc) "count=$($c.Count) assoc=$($c.Assoc)"
+    Assert-Equal "$Kb/A5b 連打「今」「天」：輸入框是「今」" (Read-Field 'trial') $jin
+    Tap-Key 'SPACE'
+    $c = Wait-Assoc $true
+    if ($c -and $c.Cells.ContainsKey(0)) {
+        Tap-Xy $c.Cells[0][0] $c.Cells[0][1]
+        Start-Sleep -Milliseconds 600
+        Assert-Equal "$Kb/A5c 「天」送出後第一個關聯詞是「的」（點下去得「今天的」）" (Read-Field 'trial') ($jin + $tian + '的')
+    } else {
+        Add-Result "$Kb/A5c 今天的" $false 'no associated words after the second character'
+    }
+
+    # 6. Backspace the Zhuyin to nothing: the words come back.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    [void](Wait-Assoc $true)
+    Tap-Keys @($S.Hao[0])
+    Start-Sleep -Milliseconds 500
+    $c = Get-Cands
+    Assert-True "$Kb/A6a 開始組字：候選列換成候選字" ($c -and $c.Count -gt 0 -and -not $c.Assoc) "count=$($c.Count) assoc=$($c.Assoc)"
+    Tap-Key 'BACKSPACE'
+    $c = Wait-Assoc $true
+    Assert-True "$Kb/A6b 組字中退格到空：關聯詞回來" ($c -and $c.Count -gt 0 -and $c.Assoc) "count=$($c.Count) assoc=$($c.Assoc)"
+    Assert-Equal "$Kb/A6c 退格沒有動到輸入框" (Read-Field 'trial') $ni
+    if ($c -and $c.Cells.ContainsKey(0)) {
+        Tap-Xy $c.Cells[0][0] $c.Cells[0][1]
+        Start-Sleep -Milliseconds 600
+        Assert-Equal "$Kb/A6d 點回來的第一個關聯詞正確" (Read-Field 'trial') ($ni + $exp[0])
+    }
+
+    # 7. The full page: words of different widths. Tap the 3rd item of the first row, then the first item of the 2nd row.
+    foreach ($which in @('row1col3', 'row2col1')) {
+        Start-Field 'trial' $S
+        Tap-Keys $S.Ni
+        Tap-Key 'SPACE'
+        $c = Wait-Assoc $true
+        if (-not $c) { Add-Result "$Kb/A7 展開頁（$which）" $false 'no state'; continue }
+        Tap-Xy $c.Expand[0] $c.Expand[1]
+        Start-Sleep -Milliseconds 900
+        Assert-True "$Kb/A7a 展開頁開啟（$which）" ((Get-PageOpen) -eq $true) ''
+        $items = Get-PageItems
+        if ($which -eq 'row1col3') { Save-Shot "$Kb-assoc-page" | Out-Null }
+        if ($items.Count -lt 8) { Add-Result "$Kb/A7b 展開頁項目座標（$which）" $false "items=$($items.Count)"; continue }
+        $y0 = $items[0][1]
+        $second = -1
+        foreach ($i in ($items.Keys | Sort-Object)) { if ($items[$i][1] -gt $y0 + 20) { $second = $i; break } }
+        $wide = @($items.Keys | Where-Object { $items[$_][2] -gt 1 }).Count
+        $target = if ($which -eq 'row1col3') { 2 } else { $second }
+        Assert-True "$Kb/A7b 展開頁：有不同寬度的詞（寬的 $wide 個），第二列從第 $($second + 1) 個開始" ($wide -gt 0 -and $second -gt 2 -and $target -ge 0) "items=$($items.Count)"
+        if ($target -lt 0) { continue }
+        Tap-Xy $items[$target][0] $items[$target][1]
+        Start-Sleep -Milliseconds 700
+        Assert-Equal "$Kb/A7c 展開頁點第 $($target + 1) 個詞（$which）：輸入框讀回正確" (Read-Field 'trial') ($ni + $exp[$target])
+        Assert-True "$Kb/A7d 點選之後展開頁收起（$which）" ((Get-PageOpen) -eq $false) ''
+        # The keys are back: a tap on the first Zhuyin key starts a composition (it would hit the page otherwise).
+        Tap-Keys @($S.Ni[0])
+        Start-Sleep -Milliseconds 500
+        $c2 = Get-Cands
+        Assert-True "$Kb/A7e 鍵盤回來：點注音鍵開始組字（$which）" ($c2 -and $c2.Count -gt 0 -and -not $c2.Assoc) "count=$($c2.Count) assoc=$($c2.Assoc)"
+        if ($which -eq 'row1col3') { Save-Shot "$Kb-assoc-after-page" | Out-Null }
+    }
+
+    # 8. The cursor moves, the field changes: the words go.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    [void](Wait-Assoc $true)
+    $n = Find-Node (Get-Ui) 'trial'
+    if ($n) {
+        $b = [regex]::Match($n.bounds, '\[(\d+),(\d+)\]\[(\d+),(\d+)\]')
+        Tap-Xy ([int]$b.Groups[1].Value + 8) ([int](([int]$b.Groups[2].Value + [int]$b.Groups[4].Value) / 2))
+        Start-Sleep -Milliseconds 900
+        $c = Wait-Assoc $false
+        Assert-Equal "$Kb/A8a 移動游標：關聯詞消失" $c.Count 0
+        Tap-Keys $S.Hao
+        Tap-Key 'SPACE'
+        Start-Sleep -Milliseconds 500
+        Assert-Equal "$Kb/A8b 移動游標後從游標處繼續輸入" (Read-Field 'trial') ($hao + $ni)
+    } else {
+        Add-Result "$Kb/A8a 移動游標" $false 'trial field not on screen'
+    }
+    foreach ($f in @('trial_search', 'trial_password', 'trial_number')) {
+        Start-Field 'trial' $S
+        Tap-Keys $S.Ni
+        Tap-Key 'SPACE'
+        $before = Wait-Assoc $true
+        Focus-Field $f
+        Start-Sleep -Milliseconds 1200
+        $c = Get-Cands
+        Assert-True "$Kb/A8c 換到 $f：關聯詞消失（換之前有 $($before.Count) 個）" ($before.Assoc -and $c -and $c.Count -eq 0) "after=$($c.Count)"
+    }
+
+    # 9. Punctuation, Enter and "123" end the words.
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    [void](Wait-Assoc $true)
+    Tap-Key '，'
+    Start-Sleep -Milliseconds 500
+    Assert-Equal "$Kb/A9a 有關聯詞時按「，」：輸入逗號" (Read-Field 'trial') ($ni + '，')
+    $c = Wait-Assoc $false
+    Assert-Equal "$Kb/A9b 標點之後關聯詞消失" $c.Count 0
+
+    Focus-Field 'trial_search'
+    [void](Get-KeyMap -Expect $S.Ni[0])
+    Clear-Field 'trial_search'
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    [void](Wait-Assoc $true)
+    Tap-Key 'ENTER'
+    Start-Sleep -Milliseconds 600
+    $c = Wait-Assoc $false
+    Assert-Equal "$Kb/A9c 搜尋框有關聯詞時按 Enter：關聯詞消失" $c.Count 0
+    Assert-Equal "$Kb/A9d 搜尋框的 Enter 執行搜尋動作（3）" (Read-Field 'result') 'Enter 動作：3'
+
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    [void](Wait-Assoc $true)
+    Tap-Key 'NUMBERS'
+    Start-Sleep -Milliseconds 600
+    $c = Wait-Assoc $false
+    Assert-Equal "$Kb/A9e 按「123」：關聯詞消失" $c.Count 0
+    Tap-KeyWhenShown 'ZHUYIN'
+
+    # 10. The editor restarts the connection after each text change: three taps, same result, words still there.
+    Start-Settings $Kb -Restart
+    if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    $texts = Tap-FirstWord 3
+    Assert-Equal "$Kb/A10a restartInput 開啟：連點三次關聯詞，內容與沒有重設時相同" $texts[2] $script:AssocThree
+    $c = Wait-Assoc $true
+    Assert-True "$Kb/A10b restartInput 開啟：關聯詞仍在" ($c -and $c.Count -gt 0 -and $c.Assoc) "count=$($c.Count)"
+    $restarts = @(Get-LogLines | Where-Object { $_ -match 'startInput restarting=true' }).Count
+    Assert-True "$Kb/A10c 確實有重設輸入框（restarting=true 的次數）" ($restarts -ge 3) "restarts=$restarts"
+
+    # 11. The setting off: no words after a character. Back on: they return.
+    Use-Keyboard $Kb
+    if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
+    $off = Set-AssocSetting $false
+    Assert-True "$Kb/A11a 關掉「顯示關聯詞」" (-not $off) ''
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    Start-Sleep -Milliseconds 800
+    $c = Get-Cands
+    Assert-Equal "$Kb/A11b 設定關閉：選字後候選列是空的" $c.Count 0
+    Assert-Equal "$Kb/A11c 設定關閉：字照常送出" (Read-Field 'trial') $ni
+    Save-Shot "$Kb-assoc-off" | Out-Null
+    Use-Keyboard $Kb
+    if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
+    $on = Set-AssocSetting $true
+    Assert-True "$Kb/A11d 再打開「顯示關聯詞」" $on ''
+    Start-Field 'trial' $S
+    Tap-Keys $S.Ni
+    Tap-Key 'SPACE'
+    $c = Wait-Assoc $true
+    Assert-True "$Kb/A11e 設定打開：關聯詞恢復" ($c -and $c.Count -gt 0 -and $c.Assoc) "count=$($c.Count)"
+
+    # 12. A web page in Chrome: 你, tap the first word, then 好.
+    Hide-Keyboard
+    Set-Ime $script:Ime
+    $url = 'data:text/html,%3Cinput%20id=a%20style=font-size:40px;width:90%25%3E%3Cbr%3E%3Ctextarea%20id=b%20style=font-size:40px%3E%3C/textarea%3E'
+    Invoke-Adb shell am force-stop com.android.chrome | Out-Null
+    Invoke-Adb shell "am start -a android.intent.action.VIEW -d '$url' -n com.android.chrome/com.google.android.apps.chrome.Main" | Out-Null
+    Start-Sleep -Milliseconds 5000
+    $in = $null
+    for ($try = 0; $try -lt 4 -and -not $in; $try++) {
+        $in = (Get-Ui).SelectSingleNode("//node[@resource-id='a']")
+        if (-not $in) { Start-Sleep -Milliseconds 2500 }
+    }
+    if (-not $in) {
+        Save-Shot "$Kb-assoc-chrome-notfound" | Out-Null
+        Add-Result "$Kb/A12 Chrome 網頁輸入框" $false 'the page input was not found (Chrome first-run page?)'
+    } else {
+        $cc = Get-Center $in
+        Tap-Xy $cc[0] $cc[1]
+        Start-Sleep -Milliseconds 1500
+        [void](Get-KeyMap -Expect $S.Ni[0])
+        Tap-Keys $S.Ni
+        Tap-Key 'SPACE'
+        $c = Wait-Assoc $true
+        if ($c -and $c.Cells.ContainsKey(0)) {
+            Tap-Xy $c.Cells[0][0] $c.Cells[0][1]
+            Start-Sleep -Milliseconds 700
+            Tap-Keys $S.Hao
+            Tap-Key 'SPACE'
+            Start-Sleep -Milliseconds 800
+            $got = (Get-Ui).SelectSingleNode("//node[@resource-id='a']").text
+            Assert-Equal "$Kb/A12 Chrome 網頁輸入框：打「你」、點「們」、再打「好」" $got ($ni + $exp[0] + $hao)
+            Save-Shot "$Kb-assoc-chrome" | Out-Null
+        } else {
+            Add-Result "$Kb/A12 Chrome 網頁輸入框" $false 'no associated words in Chrome'
+        }
+    }
+    Invoke-Adb shell input keyevent KEYCODE_HOME | Out-Null
+    Start-Sleep -Milliseconds 800
+}
+
+# Load time of assoc.txt and time of one lookup, from the debug log. Five fresh starts of the process.
+function Measure-Assoc {
+    $S = $Spec['dachen']
+    Write-Host '=== measure assoc ==='
+    $loads = @(); $first = @(); $second = @()
+    for ($i = 1; $i -le 5; $i++) {
+        Clear-Log
+        Use-Keyboard 'dachen'
+        [void](Set-AssocSetting $true)
+        Start-Field 'trial' $S
+        $deadline = (Get-Date).AddSeconds(8)
+        do {
+            $l = @(Get-AssocLog 'load')
+            if ($l.Count -eq 0) { Start-Sleep -Milliseconds 300 }
+        } while ($l.Count -eq 0 -and (Get-Date) -lt $deadline)
+        if ($l.Count -gt 0) { $loads += [double][regex]::Match($l[-1], 'ms=([\d.]+)').Groups[1].Value }
+        Tap-Keys $S.Ni
+        Tap-Key 'SPACE'
+        $c = Wait-Assoc $true
+        if ($c -and $c.Cells.ContainsKey(0)) {
+            Tap-Xy $c.Cells[0][0] $c.Cells[0][1]
+            Start-Sleep -Milliseconds 600
+        }
+        $lk = @(Get-AssocLog 'lookup')
+        if ($lk.Count -ge 1) { $first += [double][regex]::Match($lk[0], 'ms=([\d.]+)').Groups[1].Value }
+        if ($lk.Count -ge 2) { $second += [double][regex]::Match($lk[1], 'ms=([\d.]+)').Groups[1].Value }
+    }
+    function Range([double[]]$v) { if ($v.Count -eq 0) { 'none' } else { $m = $v | Measure-Object -Minimum -Maximum; ('{0} runs, min {1:N1} max {2:N1} ms' -f $v.Count, $m.Minimum, $m.Maximum) } }
+    Add-Result 'measure/1 背景載入 assoc.txt（5 次重新啟動 process）' ($loads.Count -eq 5) (Range $loads)
+    Add-Result 'measure/2 第一次 lookup（剛載入，1 字 context，5 次）' ($first.Count -eq 5) (Range $first)
+    Add-Result 'measure/3 第二次 lookup（2 字 context，5 次）' ($second.Count -eq 5) (Range $second)
+    $worst = (@($first) + @($second) | Measure-Object -Maximum).Maximum
+    Assert-True 'measure/4 lookup 不超過 16 ms' ($worst -le 16) "worst=$worst ms"
+}
+
 try {
     foreach ($kb in $Keyboards) {
         try {
-            Test-Keyboard $kb
+            if (-not $AssocOnly) { Test-Keyboard $kb }
         } catch {
             Add-Result "$kb/ERROR 測試中斷" $false $_.Exception.Message
         }
+        try {
+            Test-Assoc $kb
+        } catch {
+            Add-Result "$kb/assoc ERROR 測試中斷" $false $_.Exception.Message
+        }
     }
-    if ($Keyboards -contains 'hsu') {
+    try {
+        Measure-Assoc
+    } catch {
+        Add-Result 'measure/ERROR 測試中斷' $false $_.Exception.Message
+    }
+    if ($Keyboards -contains 'hsu' -and -not $AssocOnly) {
         try {
             Test-HsuLetters
         } catch {

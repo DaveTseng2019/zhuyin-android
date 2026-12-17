@@ -35,9 +35,15 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     // Where the cursor is, to see when the user moves it during a composition.
     private val cursor = CursorTracker()
 
+    // Associated words: what may come after the characters that were chosen last.
+    private val assoc = AssocState { AssocStore.table }
+    private var assocPref = true // the setting; read again when the keyboard opens
+
     override fun onCreate() {
         super.onCreate()
         loadType()
+        assocPref = Prefs.assocEnabled(this)
+        if (assocPref) AssocStore.preload(this)
     }
 
     private fun loadType() {
@@ -103,19 +109,27 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             // Update the Enter action only.
             computeEnter(info)
             keyboard?.enterLabel = enterLabel
-            if (engine.hasComposition) {
+            val initial = info?.initialSelStart ?: -1
+            if (!engine.hasComposition && initial == 0) {
+                // The field is empty now (for example a chat app cleared it after Send): the context is gone.
+                assoc.clear()
+                refreshUi()
+            }
+            if (engine.hasComposition || assoc.active) {
                 // The editor reports the cursor of this moment, while our own commits may still be on
                 // their way. Take the position from the next selection event.
                 cursor.unknown()
             } else {
-                cursor.reset(info?.initialSelStart ?: -1)
+                cursor.reset(initial)
             }
             return
         }
         // A new field (or a field of another kind): start over.
         engine.reset()
+        assoc.clear()
         cursor.reset(info?.initialSelStart ?: -1)
         zhuyinEnabled = field.zhuyinEnabled
+        assoc.enabled = assocPref && zhuyinEnabled // no associated words in a password field
         numericField = numeric
         mode = field.startPage
         computeEnter(info)
@@ -153,6 +167,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         val chosen = Prefs.keyboard(this)
         if (chosen != type) loadType()
         hsuLetters = Prefs.hsuLetters(this) // a changed setting takes effect when the keyboard opens
+        assocPref = Prefs.assocEnabled(this)
+        assoc.enabled = assocPref && zhuyinEnabled
+        if (assocPref) AssocStore.preload(this)
         applyModeToViews()
         refreshUi()
     }
@@ -176,14 +193,17 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        // True when the user moved the cursor or selected text in the middle of a composition:
-        // the Zhuyin does not belong there any more.
-        if (cursor.onSelection(engine.hasComposition, newSelStart, newSelEnd)) dropComposition()
+        // True when the user moved the cursor or selected text in the middle of a composition
+        // (or while associated words show): the Zhuyin and the context do not belong there any more.
+        // Associated words count as a composition here: they can be tapped one after the other, and a
+        // late selection event must still be inside base..expected.
+        if (cursor.onSelection(engine.hasComposition || assoc.active, newSelStart, newSelEnd)) dropComposition()
     }
 
-    /** Forget the unfinished Zhuyin. */
+    /** Forget the unfinished Zhuyin and the associated words (with their context). */
     private fun dropComposition() {
         engine.reset()
+        assoc.clear()
         refreshUi()
     }
 
@@ -196,14 +216,23 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         kb.layout = Layouts.forPage(mode, type, hsuLetters)
     }
 
+    // The candidate bar shows the characters of the Zhuyin that is being typed. With no Zhuyin it shows
+    // the associated words (if there are any). The words have no background on the first item,
+    // because Space does not send them.
     private fun refreshUi() {
-        val cands = engine.candidates
-        bar?.setState(engine.composingText, cands)
-        page?.setCandidates(cands)
-        if (cands.isEmpty() && page?.visibility == View.VISIBLE) {
-            page?.visibility = View.INVISIBLE
-            keyboard?.visibility = View.VISIBLE
-        }
+        val composing = engine.hasComposition
+        val cands = if (composing) engine.candidates else assoc.list
+        bar?.setState(engine.composingText, cands, composing)
+        page?.setCandidates(cands, composing)
+        if (cands.isEmpty() && page?.visibility == View.VISIBLE) collapsePage()
+    }
+
+    /** Close the full page and show the keys again. */
+    private fun collapsePage() {
+        debugLog("page open=0")
+        page?.visibility = View.INVISIBLE
+        keyboard?.visibility = View.VISIBLE
+        bar?.expanded = false
     }
 
     // Debug build only. Flags and numbers, never the typed text.
@@ -224,7 +253,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     /** Called before a key press when nothing is being composed: the cursor range is known again. */
     private fun syncCursor() {
-        cursor.sync(engine.hasComposition)
+        cursor.sync(engine.hasComposition || assoc.active)
     }
 
     /**
@@ -238,12 +267,25 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     private fun apply(r: EngineResult) {
         commit(r.commit)
+        if (r.commit.isNotEmpty()) {
+            assoc.committed(r.commit)
+            logAssoc()
+        }
         refreshUi()
     }
 
-    /** Send the first candidate (if any), then [text]. For punctuation, symbols and Enter. */
+    // Debug build only. Time of the last lookup and the number of words; never the text.
+    private fun logAssoc() {
+        debugLog("assoc lookup ms=${String.format(java.util.Locale.US, "%.3f", assoc.lastLookupNanos / 1_000_000.0)} words=${assoc.list.size}")
+    }
+
+    /**
+     * Send the first candidate (if any), then [text]. For punctuation, symbols and Enter.
+     * These end the associated words and their context.
+     */
     private fun commitAfterConfirm(text: String) {
         commit(engine.confirm() + text)
+        assoc.clear()
         refreshUi()
     }
 
@@ -256,7 +298,14 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             KeyKind.TEXT -> commitAfterConfirm(key.text)
             KeyKind.BACKSPACE -> {
                 val r = engine.backspace()
-                if (r.handled) apply(EngineResult("", true)) else sendKey(KeyEvent.KEYCODE_DEL)
+                if (r.handled) {
+                    // The Zhuyin is deleted. When it is empty now, the associated words show again.
+                    apply(EngineResult("", true))
+                } else {
+                    sendKey(KeyEvent.KEYCODE_DEL)
+                    assoc.clear()
+                    refreshUi()
+                }
             }
             KeyKind.SPACE -> {
                 val r = engine.space()
@@ -291,14 +340,27 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     override fun onPick(index: Int) = pick(index)
 
     private fun pick(index: Int) {
-        val r = engine.pick(index)
-        if (r.handled) apply(r)
+        if (engine.hasComposition) {
+            val r = engine.pick(index)
+            if (r.handled) apply(r)
+        } else if (assoc.active) {
+            val text = assoc.pick(index)
+            if (text.isNotEmpty()) {
+                commit(text)
+                logAssoc()
+            }
+            refreshUi()
+        }
+        // A tap on any character or word closes the full page. With associated words the list is
+        // never empty after a tap, so the page would stay open otherwise.
+        collapsePage()
     }
 
     override fun onToggleExpand() {
         val pg = page ?: return
         val kb = keyboard ?: return
         val open = pg.visibility != View.VISIBLE
+        debugLog("page open=${if (open) 1 else 0}")
         if (open) {
             pg.layoutParams.height = kb.height
             pg.requestLayout()
@@ -311,6 +373,8 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     private fun showPage(page: Page) {
         mode = page
         keyboard?.layout = Layouts.forPage(page, type, hsuLetters)
+        assoc.clear()
+        refreshUi()
     }
 
     private fun onEnter() {
@@ -326,6 +390,8 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         } else {
             sendKey(KeyEvent.KEYCODE_ENTER)
         }
+        assoc.clear()
+        refreshUi()
     }
 
     private fun switchKeyboard() {

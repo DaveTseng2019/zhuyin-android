@@ -47,6 +47,7 @@ class CandidateBar(context: Context) : View(context) {
     private val arrow = Path()
 
     private var preedit: String = ""
+    private var highlightFirst = true
     private var candidates: List<String> = emptyList()
     private var cellWidths = FloatArray(0)
     private var cellStarts = FloatArray(0)
@@ -122,7 +123,12 @@ class CandidateBar(context: Context) : View(context) {
         return -1
     }
 
-    fun setState(preedit: String, candidates: List<String>) {
+    /**
+     * [highlightFirst]: the first item gets the background, because Space sends it. True for the
+     * characters of a Zhuyin that is being typed. False for associated words (Space types a space then).
+     */
+    fun setState(preedit: String, candidates: List<String>, highlightFirst: Boolean) {
+        this.highlightFirst = highlightFirst
         this.preedit = preedit
         if (this.candidates != candidates) {
             this.candidates = candidates
@@ -168,7 +174,7 @@ class CandidateBar(context: Context) : View(context) {
                 val x0 = left + cellStarts[i] - scrollPos
                 val x1 = x0 + cellWidths[i]
                 if (x1 < left || x0 > right) continue
-                if (i == 0) {
+                if (i == 0 && highlightFirst) {
                     // The first candidate is what Space sends.
                     fill.color = palette.firstCandidate
                     canvas.drawRoundRect(RectF(x0 + 2 * density, 4 * density, x1 - 2 * density, h - 4 * density), 8 * density, 8 * density, fill)
@@ -201,7 +207,7 @@ class CandidateBar(context: Context) : View(context) {
         post {
             if (width == 0) return@post
             if (candidates.isEmpty()) {
-                Log.d(KeyboardView.TAG, "cands count=0 shown=0 expand=0,0")
+                Log.d(KeyboardView.TAG, "cands count=0 shown=0 expand=0,0 assoc=0")
                 return@post
             }
             val loc = IntArray(2)
@@ -212,7 +218,7 @@ class CandidateBar(context: Context) : View(context) {
                 val x = areaLeft() + cellStarts[it] - scrollPos
                 x >= areaLeft() && x + cellWidths[it] <= areaRight()
             }
-            Log.d(KeyboardView.TAG, "cands count=${candidates.size} shown=${shown.size} expand=${loc[0] + (width - buttonWidth / 2).toInt()},$cy")
+            Log.d(KeyboardView.TAG, "cands count=${candidates.size} shown=${shown.size} expand=${loc[0] + (width - buttonWidth / 2).toInt()},$cy assoc=${if (highlightFirst) 0 else 1}")
             for (i in shown.take(12)) {
                 val cx = loc[0] + (areaLeft() + cellStarts[i] + cellWidths[i] / 2 - scrollPos).toInt()
                 Log.d(KeyboardView.TAG, "cand $i $cx $cy")
