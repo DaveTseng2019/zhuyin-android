@@ -13,6 +13,8 @@
 
 - 大千（標準注音）與許氏（QWERTY 對應）兩種鍵盤。在設定頁切換。
 - 連打：一個字的注音打完後，直接打下一個字的第一個音，前一個字自動送出第一個候選字。
+- 兩指連打：手指重疊時，先按的鍵先送出（後按的手指先放開也一樣）。
+- 輸入框被 App 重設連線（`restartInput`）時，保留組字中的注音與目前的頁面。
 - 候選列：可左右滑動；右邊的按鈕展開成整頁候選字。
 - 符號頁：數字、全形標點、括號、常用半形符號。
 - 空白鍵選第一個候選字。沒有組字時輸入空白。
@@ -33,6 +35,23 @@ gradlew.bat testDebugUnitTest
 
 APK 在 `app/build/outputs/apk/debug/app-debug.apk`。
 
+release 版：
+
+```
+gradlew.bat assembleRelease
+```
+
+APK 在 `app/build/outputs/apk/release/app-release.apk`。它用本機的 debug keystore（`~/.android/debug.keystore`，
+AGP 的 `signingConfigs.debug`）簽章，所以可以直接安裝，但這不是上架用的金鑰。`debuggable` 是 false，
+不會輸出按鍵座標與狀態 log，也沒有 debug 版的測試用選項。裝到手機請用這一版。
+
+檢查簽章與權限：
+
+```
+apksigner verify --verbose --print-certs app-release.apk
+aapt2 dump badging app-release.apk     （不應有 uses-permission 與 application-debuggable）
+```
+
 AGP 9.3.1 內建 Kotlin 支援，不需要另外套用 kotlin 外掛（實測可建置）。
 
 ## 安裝與啟用
@@ -52,10 +71,12 @@ adb -s <序號> install -r app\build\outputs\apk\debug\app-debug.apk
 
 ## 測試
 
-### 單元測試（19 項）
+### 單元測試（36 項）
 
-`EngineTest` 17 項（組字規則、退格、空白、許氏顯示規則等）。
-`KindleCompareTest` 2 項：與 Kindle 專案的 `common.convert` 逐項比對，大千與許氏各一項。
+- `EngineTest` 17 項：組字規則、退格、空白、許氏顯示規則等。
+- `KindleCompareTest` 2 項：與 Kindle 專案的 `common.convert` 逐項比對，大千與許氏各一項。
+- `PressOrderTest` 10 項：多指同時按時，哪些鍵依什麼順序送出（兩指、三指、長按中再按另一鍵）。
+- `CursorTrackerTest` 7 項：組字中游標位置的判斷，含「退格後馬上打字，遲到的游標事件」。
 
 比對步驟（需要 WSL 與 luajit，不會修改 koreader-zhuyin）：
 
@@ -87,6 +108,23 @@ powershell -File tests\device\run.ps1 [-Keyboards dachen,hsu]
 座標來自 debug 版的 log（鍵名與座標），測試不寫死座標。
 測試失敗要照實寫進 `result.txt`，不要為了通過而改測試。
 
+審查後修正的專項測試：
+
+```
+powershell -File tests\device\fixes.ps1 [-Label before|after] [-Only 1,2,3,4] [-AppendTo <result.txt>]
+```
+
+1. 兩指、三指重疊：用 `adb root` 加 `sendevent` 送真的多點觸控（裝置節點 `/dev/input/event2`，是這個模擬器映像主螢幕的觸控）。
+   先按的鍵要先送出。
+2. 輸入框重設：debug 版設定頁有測試用核取方塊（也可用 `am start --ez restart_input true` 預先勾選），
+   試打框每次文字改變就呼叫 `restartInput()`。連打「你好」、符號頁連續輸入「1,2」都要正確。
+   另在模擬器的 Chrome 網頁輸入框（`data:` 網址）連打「你好」。
+3. 退格後馬上打字：同一個 `adb shell` 指令裡連續 `input tap`，重複 10 次。
+4. 聲調符號與狀態列圖示的截圖（用眼睛看）。
+
+release 版的冒煙測試：`tests\device\release-smoke.ps1`（先用 `-Record` 在 debug 版記下按鍵座標，
+再用 `-Apk` 測 release 版：可以打字、沒有 ZhuyinKeys log、沒有測試用選項、沒有 DEBUGGABLE 與 INTERNET）。
+
 ## 已知限制
 
 - 只有單字候選，沒有詞組、沒有智慧選字、沒有學習。
@@ -96,8 +134,11 @@ powershell -File tests\device\run.ps1 [-Keyboards dachen,hsu]
 - 注音只顯示在候選列，不放進輸入框（避免輸入框失焦後殘留）。因此某些 App 看不到「底線組字」。
 - 橫向時按鍵高度 40 dp（直向 52 dp），為了讓編輯區留得下。
 - 只在 API 34 的模擬器驗證。API 35 以上的邊緣到邊緣行為依 targetSdk 36 的規則寫，沒有實機驗證。
-- 沒有實機測試（本次工作限制：不安裝到實體手機）。
-- 沒有簽署的 release 版本；只有 debug APK。
+- 沒有實機測試（本次工作限制：不安裝到實體手機）。實機的多點觸控（手指重疊的真實時間）沒有測，只用 `sendevent` 在模擬器送過。
+- release 版用 debug keystore 簽章，不能拿去上架。
+- 「退格後馬上打字」的游標競爭，在修正前的模擬器測試沒有重現（10 次都對）。修正靠邏輯與單元測試（`CursorTrackerTest`）保證，沒有模擬器上的失敗證據。
+- Chrome 網頁輸入框在修正前就能連打「你好」，所以 Chrome 沒有重現輸入框重設的問題；重現靠 debug 版的試打框。
+- 聲調符號是字型的字形放大 1.6 倍；字形本身很小，放大後仍比注音符號小。
 
 ## 授權與來源
 

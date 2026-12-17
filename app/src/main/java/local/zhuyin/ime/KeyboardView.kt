@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -26,9 +27,13 @@ class KeyboardView(context: Context) : View(context) {
 
     var layout: Layout = Layouts.dachen
         set(value) {
+            if (field === value) {
+                logKeysSoon() // same layout: keep the key log fresh for the tests, change nothing else
+                return
+            }
             field = value
-            pressed.clear()
             cancelTimers()
+            order.clear()
             requestLayout()
             invalidate()
             logKeysSoon()
@@ -63,6 +68,8 @@ class KeyboardView(context: Context) : View(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+    private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+    private val tonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
 
     private class Placed(val key: Key, val rect: RectF)
 
@@ -70,14 +77,13 @@ class KeyboardView(context: Context) : View(context) {
     private var placedWidth = -1
     private var placedLayout: Layout? = null
 
-    private class Press(var placed: Placed) {
-        var longFired = false
-        var repeating = false
+    private class Press(val id: Int, val placed: Placed) {
         var longRunnable: Runnable? = null
         var repeatRunnable: Runnable? = null
     }
 
-    private val pressed = HashMap<Int, Press>()
+    // Keys that are down, in the order the fingers came down. Decides what is sent and when.
+    private val order = PressOrder<Press>()
 
     init {
         isHapticFeedbackEnabled = true
@@ -144,7 +150,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun cancelTimers() {
-        for (p in pressed.values) stopTimers(p)
+        for (p in order.items()) stopTimers(p)
     }
 
     private fun stopTimers(p: Press) {
@@ -155,8 +161,12 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun startPress(id: Int, target: Placed) {
-        val press = Press(target)
-        pressed[id] = press
+        val press = Press(id, target)
+        // A new finger: the keys still held are sent first, in press order. Their timers stop.
+        for (held in order.down(id, press)) {
+            stopTimers(held)
+            if (usable(held.placed.key)) listener?.onKey(held.placed.key)
+        }
         if (!usable(target.key)) return
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         val key = target.key
@@ -165,8 +175,7 @@ class KeyboardView(context: Context) : View(context) {
             val r = Runnable {
                 press.longRunnable = null
                 if (key.kind == KeyKind.BACKSPACE) {
-                    press.longFired = true
-                    press.repeating = true
+                    order.markDone(id) // the repeat sends it; not again on release
                     val repeat = object : Runnable {
                         override fun run() {
                             listener?.onKey(key)
@@ -176,7 +185,7 @@ class KeyboardView(context: Context) : View(context) {
                     }
                     repeat.run()
                 } else if (listener?.onKeyLongPress(key) == true) {
-                    press.longFired = true
+                    order.markDone(id)
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 }
             }
@@ -196,29 +205,29 @@ class KeyboardView(context: Context) : View(context) {
             MotionEvent.ACTION_MOVE -> {
                 for (i in 0 until event.pointerCount) {
                     val id = event.getPointerId(i)
-                    val press = pressed[id] ?: continue
+                    val press = order[id] ?: continue
                     val now = findKey(event.getX(i), event.getY(i))
-                    if (now != null && now !== press.placed && !press.longFired) {
+                    // A key that was sent already (or did its long press) does not move with the finger.
+                    if (now != null && now !== press.placed && !order.isDone(id)) {
                         // Finger slid to another key: the press moves with it.
                         stopTimers(press)
-                        pressed.remove(id)
+                        order.drop(id)
                         startPress(id, now)
                         invalidate()
                     }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                val i = event.actionIndex
-                val press = pressed.remove(event.getPointerId(i))
-                if (press != null) {
-                    stopTimers(press)
-                    if (!press.longFired && usable(press.placed.key)) listener?.onKey(press.placed.key)
-                }
+                val id = event.getPointerId(event.actionIndex)
+                order[id]?.let { stopTimers(it) }
+                // Null when the key was sent already (by a later finger) or did its long press.
+                val send = order.up(id)
+                if (send != null && usable(send.placed.key)) listener?.onKey(send.placed.key)
                 invalidate()
             }
             MotionEvent.ACTION_CANCEL -> {
                 cancelTimers()
-                pressed.clear()
+                order.clear()
                 invalidate()
             }
         }
@@ -228,13 +237,13 @@ class KeyboardView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         cancelTimers()
-        pressed.clear()
+        order.clear()
     }
 
     override fun onDraw(canvas: Canvas) {
         place()
         canvas.drawColor(palette.background)
-        val pressedKeys = pressed.values.map { it.placed.key }
+        val pressedKeys = order.items().map { it.placed.key }
         for (p in placed) {
             val key = p.key
             val isPressed = pressedKeys.any { it === key }
@@ -263,11 +272,13 @@ class KeyboardView(context: Context) : View(context) {
             isSymbolPageKey -> 20f
             else -> 15f
         }
-        if (label.isNotEmpty()) {
+        val shift = if (key.sub != null) 2 * density else 0f
+        if (label.isNotEmpty() && key.kind == KeyKind.ZHUYIN && label.any { it in TONES }) {
+            drawWithTone(canvas, rect.centerX(), rect.centerY() + shift, rect.width() - 6 * density, label, base * density, textColor)
+        } else if (label.isNotEmpty()) {
             textPaint.color = textColor
             fitText(textPaint, label, rect.width() - 6 * density, base * density, 10 * density)
-            val y = rect.centerY() - (textPaint.ascent() + textPaint.descent()) / 2 +
-                (if (key.sub != null) 2 * density else 0f)
+            val y = rect.centerY() - (textPaint.ascent() + textPaint.descent()) / 2 + shift
             canvas.drawText(label, rect.centerX(), y, textPaint)
         }
         if (key.sub != null) {
@@ -280,6 +291,41 @@ class KeyboardView(context: Context) : View(context) {
             subPaint.textSize = 11 * density
             canvas.drawText(key.longText, rect.right - 15 * density, rect.top + 14 * density, subPaint)
         }
+    }
+
+    /**
+     * A Zhuyin label with a tone mark (one tone key, or Hsu symbols like "ㄈˇ"). The tone mark is drawn
+     * [TONE_SCALE] times bigger than the symbols and centered on the key (by its ink box, not by
+     * ascent/descent: a tone mark sits high in its em box). If the label is too wide, the whole label is
+     * scaled down together, so the symbols keep their size relative to the tone mark.
+     */
+    private fun drawWithTone(canvas: Canvas, cx: Float, cy: Float, maxWidth: Float, label: String, baseSize: Float, color: Int) {
+        val head = label.filter { it !in TONES }
+        val tone = label.filter { it in TONES }
+        val gap = if (head.isEmpty()) 0f else 1 * density
+        val box = Rect()
+        // Measure at the full size.
+        tonePaint.textSize = baseSize * TONE_SCALE
+        tonePaint.getTextBounds(tone, 0, tone.length, box)
+        val toneW = box.width().toFloat()
+        headPaint.textSize = baseSize
+        val headW = if (head.isEmpty()) 0f else headPaint.measureText(head)
+        val total = headW + gap + toneW
+        // Never below 10 dp for the symbols.
+        val f = minOf(1f, maxWidth / total).coerceAtLeast(10 * density / baseSize)
+        val x0 = cx - total * f / 2
+        tonePaint.color = color
+        headPaint.color = color
+        if (head.isNotEmpty()) {
+            headPaint.textSize = baseSize * f
+            val y = cy - (headPaint.ascent() + headPaint.descent()) / 2
+            canvas.drawText(head, x0, y, headPaint)
+        }
+        tonePaint.textSize = baseSize * TONE_SCALE * f
+        tonePaint.getTextBounds(tone, 0, tone.length, box)
+        val tx = x0 + (headW + gap) * f - box.left
+        val ty = cy - (box.top + box.bottom) / 2f
+        canvas.drawText(tone, tx, ty, tonePaint)
     }
 
     /** Set the paint size so that [text] fits in [maxWidth]; never below [minSize]. */
@@ -311,5 +357,9 @@ class KeyboardView(context: Context) : View(context) {
         const val TAG = "ZhuyinKeys"
         const val LONG_PRESS_MS = 450L
         const val REPEAT_MS = 55L
+
+        /** Tone marks. They are drawn bigger than the Zhuyin symbols, or they are hard to see. */
+        private const val TONES = "ˊˇˋ˙"
+        private const val TONE_SCALE = 1.6f
     }
 }

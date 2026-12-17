@@ -2,13 +2,17 @@ package local.zhuyin.ime
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -54,5 +58,27 @@ class SettingsActivity : Activity() {
         findViewById<EditText>(R.id.trial_search).setOnEditorActionListener(listener)
         findViewById<EditText>(R.id.trial_password).setOnEditorActionListener(listener)
         findViewById<EditText>(R.id.trial_number).setOnEditorActionListener(listener)
+
+        // Debug build only: restart the input connection after every text change, like some apps
+        // and web views do. The release build never shows this option.
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            val box = findViewById<CheckBox>(R.id.dbg_restart)
+            box.visibility = View.VISIBLE
+            box.isChecked = intent.getBooleanExtra(EXTRA_RESTART, false)
+            val trial = findViewById<EditText>(R.id.trial)
+            trial.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (box.isChecked) {
+                        getSystemService(InputMethodManager::class.java).restartInput(trial)
+                    }
+                }
+            })
+        }
+    }
+
+    companion object {
+        const val EXTRA_RESTART = "restart_input"
     }
 }

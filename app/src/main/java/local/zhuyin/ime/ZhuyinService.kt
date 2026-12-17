@@ -27,14 +27,12 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     // State of the current input field.
     private var symbolMode = false
     private var zhuyinEnabled = true
+    private var numericField = false
     private var enterLabel = "換行"
     private var enterActionId = 0 // 0: send an Enter key event
 
     // Where the cursor is, to see when the user moves it during a composition.
-    // selBase..selExpected is the range the cursor may be in when only our own commits moved it.
-    // -1 = the editor does not tell us.
-    private var selBase = -1
-    private var selExpected = -1
+    private val cursor = CursorTracker()
 
     override fun onCreate() {
         super.onCreate()
@@ -94,9 +92,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
-        engine.reset()
-        selBase = info?.initialSelStart ?: -1
-        selExpected = selBase
+        debugLog("startInput restarting=$restarting")
         val inputType = info?.inputType ?: 0
         val cls = inputType and EditorInfo.TYPE_MASK_CLASS
         val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
@@ -107,7 +103,25 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             (cls == EditorInfo.TYPE_CLASS_NUMBER && variation == EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD)
         val numeric = cls == EditorInfo.TYPE_CLASS_NUMBER || cls == EditorInfo.TYPE_CLASS_PHONE ||
             cls == EditorInfo.TYPE_CLASS_DATETIME
+        if (restarting && !password == zhuyinEnabled && numeric == numericField) {
+            // Same field: the editor only restarted the connection (apps and web views do this after
+            // a text change). Keep the composition and the page. Update the Enter action only.
+            computeEnter(info)
+            keyboard?.enterLabel = enterLabel
+            if (engine.hasComposition) {
+                // The editor reports the cursor of this moment, while our own commits may still be on
+                // their way. Take the position from the next selection event.
+                cursor.unknown()
+            } else {
+                cursor.reset(info?.initialSelStart ?: -1)
+            }
+            return
+        }
+        // A new field (or a field of another kind): start over.
+        engine.reset()
+        cursor.reset(info?.initialSelStart ?: -1)
         zhuyinEnabled = !password
+        numericField = numeric
         symbolMode = password || numeric
         computeEnter(info)
     }
@@ -166,21 +180,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        if (!engine.hasComposition) {
-            selBase = newSelStart
-            selExpected = newSelStart
-            return
-        }
-        if (selBase < 0) return // the editor does not report positions
-        if (newSelStart == newSelEnd && newSelStart in selBase..selExpected) {
-            // Our own commit (a late event may show an older position, still in range).
-            selBase = newSelStart
-            return
-        }
-        // The user moved the cursor or selected text: the Zhuyin does not belong there any more.
-        dropComposition()
-        selBase = newSelStart
-        selExpected = newSelStart
+        // True when the user moved the cursor or selected text in the middle of a composition:
+        // the Zhuyin does not belong there any more.
+        if (cursor.onSelection(engine.hasComposition, newSelStart, newSelEnd)) dropComposition()
     }
 
     /** Forget the unfinished Zhuyin. */
@@ -208,18 +210,34 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         }
     }
 
+    // Debug build only. Flags and numbers, never the typed text.
+    private fun debugLog(msg: String) {
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            android.util.Log.d(KeyboardView.TAG, msg)
+        }
+    }
+
     // ---- Writing to the editor ----
 
     private fun commit(text: String) {
         if (text.isEmpty()) return
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
-        if (selExpected >= 0) selExpected += text.length
+        cursor.committed(text.length)
     }
 
     /** Called before a key press when nothing is being composed: the cursor range is known again. */
     private fun syncCursor() {
-        if (!engine.hasComposition) selBase = selExpected
+        cursor.sync(engine.hasComposition)
+    }
+
+    /**
+     * Send a key event (Backspace, Enter). The editor moves the cursor by itself, and the selection event
+     * comes later. So the position is unknown until that event arrives.
+     */
+    private fun sendKey(keyCode: Int) {
+        sendDownUpKeyEvents(keyCode)
+        cursor.unknown()
     }
 
     private fun apply(r: EngineResult) {
@@ -242,7 +260,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             KeyKind.TEXT -> commitAfterConfirm(key.text)
             KeyKind.BACKSPACE -> {
                 val r = engine.backspace()
-                if (r.handled) apply(EngineResult("", true)) else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                if (r.handled) apply(EngineResult("", true)) else sendKey(KeyEvent.KEYCODE_DEL)
             }
             KeyKind.SPACE -> {
                 val r = engine.space()
@@ -302,8 +320,12 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             return
         }
         val ic = currentInputConnection ?: return
-        if (enterActionId != 0) ic.performEditorAction(enterActionId)
-        else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        if (enterActionId != 0) {
+            ic.performEditorAction(enterActionId)
+            cursor.unknown() // an action can change the text; the position is unknown now
+        } else {
+            sendKey(KeyEvent.KEYCODE_ENTER)
+        }
     }
 
     private fun switchKeyboard() {

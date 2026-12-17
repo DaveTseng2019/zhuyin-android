@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Dark mode follows the system on Android 10 and later (see values-v29). -->
-    <style name="AppTheme" parent="android:Theme.DeviceDefault.Light.NoActionBar" />
+    <!-- Dark mode follows the system on Android 10 and later (see values-v29 and values-night-v29). -->
+    <style name="AppTheme" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

@@ -3,5 +3,7 @@
     <style name="AppTheme" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <!-- Light mode: dark status bar icons (the page behind the status bar is light). -->
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

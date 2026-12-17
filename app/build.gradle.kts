@@ -17,6 +17,10 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            // Signed with the local debug keystore (~/.android/debug.keystore) so that it can be installed.
+            // This is not a store key. Use a real keystore before any distribution.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

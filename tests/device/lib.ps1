@@ -270,6 +270,8 @@ function Hide-Keyboard {
 
 # Tap a field of the settings page. The keyboard is closed first so it does not cover the field.
 function Focus-Field([string]$Id) {
+    # A system notification can pull the shade open (seen once in a full run): close it first.
+    Invoke-Adb shell cmd statusbar collapse | Out-Null
     Hide-Keyboard
     # The page can be scrolled so that the field is off screen: scroll up and down until it shows.
     for ($i = 0; $i -lt 6; $i++) {
@@ -303,6 +305,76 @@ function Drag-Slow([int]$X1, [int]$X2, [int]$Y, [int]$Steps = 4) {
     Start-Sleep -Milliseconds 350
     Invoke-Adb shell input motionevent UP $X2 $Y | Out-Null
     Start-Sleep -Milliseconds 400
+}
+
+# Read a field. When the page has scrolled it out of the dump, scroll back and try again.
+function Read-Field([string]$Id) {
+    for ($i = 0; $i -lt 4; $i++) {
+        $t = Get-FieldText $Id
+        if ($null -ne $t) { return $t }
+        Invoke-Adb shell input swipe 540 500 540 1100 250 | Out-Null
+        Start-Sleep -Milliseconds 500
+    }
+    return $null
+}
+
+# ---- Raw multi-touch (needs adb root; the emulator image is google_apis, so root works) ----
+
+# The touch screen of the main display on this emulator image (found with getevent -lp and a test tap).
+$script:TouchDev = '/dev/input/event2'
+$script:TouchMax = 32767
+
+function Enable-Root {
+    Invoke-Adb root | Out-Null
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 500
+        $id = (Invoke-Adb shell id) -join ' '
+        if ($id -match 'uid=0') { return $true }
+    }
+    return $false
+}
+
+function Get-ScreenSize {
+    $s = (Invoke-Adb shell wm size) -join ' '
+    $m = [regex]::Match($s, 'Physical size: (\d+)x(\d+)')
+    return @([int]$m.Groups[1].Value, [int]$m.Groups[2].Value)
+}
+
+# Steps: @{ Op = 'down'|'up'; Slot = 0; X = px; Y = px }. Sent with sendevent (protocol B), one script on the device.
+function Send-MultiTouch([object[]]$Steps) {
+    $size = Get-ScreenSize
+    $lines = New-Object System.Collections.ArrayList
+    [void]$lines.Add("D=$script:TouchDev")
+    $tid = 200
+    foreach ($s in $Steps) {
+        [void]$lines.Add("sendevent `$D 3 47 $($s.Slot)")
+        if ($s.Op -eq 'down') {
+            $tid++
+            $rx = [int]($s.X * $script:TouchMax / $size[0])
+            $ry = [int]($s.Y * $script:TouchMax / $size[1])
+            [void]$lines.Add("sendevent `$D 3 57 $tid")
+            [void]$lines.Add("sendevent `$D 3 53 $rx")
+            [void]$lines.Add("sendevent `$D 3 54 $ry")
+            [void]$lines.Add("sendevent `$D 3 58 200")
+        } else {
+            [void]$lines.Add("sendevent `$D 3 57 -1")
+        }
+        [void]$lines.Add("sendevent `$D 0 0 0")
+    }
+    $f = "$script:Out\touch.sh"
+    [System.IO.File]::WriteAllText($f, (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    Invoke-Adb push $f /data/local/tmp/touch.sh | Out-Null
+    Invoke-Adb shell sh /data/local/tmp/touch.sh | Out-Null
+}
+
+# Open the settings page. -Restart turns on the debug option "restart the input connection after each text change".
+function Start-Settings([string]$Kb, [switch]$Restart) {
+    Invoke-Adb shell am force-stop $script:Pkg | Out-Null
+    $extra = if ($Restart) { '--ez restart_input true' } else { '' }
+    Invoke-Adb shell "am start -n $script:Pkg/.SettingsActivity $extra" | Out-Null
+    Start-Sleep -Milliseconds 1200
+    Tap-Id $(if ($Kb -eq 'hsu') { 'rb_hsu' } else { 'rb_dachen' })
+    Set-Ime $script:Ime
 }
 
 function Get-NodeText([string]$Id) {

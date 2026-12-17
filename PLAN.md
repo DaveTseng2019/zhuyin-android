@@ -26,10 +26,13 @@ Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽�
 - 檔案分工：
   - `Engine.kt`：組字與查字，純 Kotlin，不依賴 Android，可以在電腦上跑單元測試。
   - `Layouts.kt`：大千、許氏、符號頁的按鍵表。
-  - `KeyboardView.kt`：用 Canvas 畫鍵盤，處理點按與長按。
-  - `CandidateBar.kt`：候選列與展開頁。
-  - `ZhuyinService.kt`：`InputMethodService`。用 `setComposingText` 顯示組字中的注音，用 `commitText` 送出。
-  - `SettingsActivity.kt`：開啟輸入法設定、切換輸入法、選鍵盤、一個試打框。
+  - `KeyboardView.kt`：用 Canvas 畫鍵盤，處理點按與長按。多指同時按時，送出順序由 `PressOrder.kt`（純 Kotlin，有單元測試）決定。聲調符號畫成 1.6 倍大並置中。
+  - `CandidateBar.kt`：候選列與展開頁。組字中的注音顯示在候選列最左邊。
+  - `ZhuyinService.kt`：`InputMethodService`。**組字中的注音只顯示在候選列，不寫進輸入框**（不用 `setComposingText`）；選字時才用 `commitText` 送出文字。
+    - 原因（2026-12-17 在 Android 14 模擬器實測）：輸入框失焦時，系統自己結束組字區，注音變成普通文字，輸入法刪不掉，會殘留在輸入框。輸入框裡沒有注音，就不會殘留。
+    - 輸入框重設（`onStartInput` 的 `restarting` 為 true，同一個輸入框）時，保留組字與目前的頁面；新的輸入框才全部重設。
+    - 組字中游標被使用者移動或選取文字：丟棄組字。退格與 Enter 用按鍵事件送，游標位置在下一個選取事件之前視為未知，不會誤丟組字。
+  - `SettingsActivity.kt`：開啟輸入法設定、切換輸入法、選鍵盤、試打框。debug 版另有一個測試用選項：試打框每次文字改變就呼叫 `restartInput()`。
 - 字典：`tools/gen-dict.mjs` 讀 Kindle 版的 `patches/zhuyin/data.lua`，產生 `assets/dict.txt`（每行：注音、Tab、候選字）。檔頭註明來源 commit。
 - 組字規則（照 `common.lua` 的 `convert`）：
   - 緩衝區存按鍵碼字串。大千一鍵一個符號，許氏一個字母可能是兩個符號，所以用按鍵碼查表，不拆聲母與韻母。

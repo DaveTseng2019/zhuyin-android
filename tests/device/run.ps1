@@ -30,17 +30,6 @@ $Spec = @{
     }
 }
 
-# Read a field. When the page has scrolled it out of the dump, scroll back and try again.
-function Read-Field([string]$Id) {
-    for ($i = 0; $i -lt 4; $i++) {
-        $t = Get-FieldText $Id
-        if ($null -ne $t) { return $t }
-        Invoke-Adb shell input swipe 540 500 540 1100 250 | Out-Null
-        Start-Sleep -Milliseconds 500
-    }
-    return $null
-}
-
 # Open a settings-page field, wait for the keys and clear the field.
 function Start-Field([string]$Id, [hashtable]$S) {
     Focus-Field $Id

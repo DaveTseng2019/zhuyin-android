@@ -9,6 +9,7 @@
     <string name="kb_dachen">大千（標準注音鍵盤）</string>
     <string name="kb_hsu">許氏（字母鍵，鍵上標有注音）</string>
     <string name="step4">試打框：點下面的輸入框試打。用 🌐 鍵可以切回原本的鍵盤，長按 🌐 開啟輸入法選單。</string>
+    <string name="dbg_restart">（測試用）試打框每次文字改變就重設輸入框</string>
     <string name="result_none">Enter 動作：無</string>
     <string name="hint_trial">試打框</string>
     <string name="hint_search">搜尋框（Enter 會變成搜尋）</string>
