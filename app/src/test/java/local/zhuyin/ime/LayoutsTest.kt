@@ -51,7 +51,7 @@ class LayoutsTest {
 
     @Test
     fun numbersPageIsReachableFromEveryPage() {
-        for (l in listOf(Layouts.dachen, Layouts.hsu, Layouts.hsuLetters, Layouts.symbols)) {
+        for (l in listOf(Layouts.dachen, Layouts.hsu, Layouts.hsuLetters, Layouts.english, Layouts.symbols, Layouts.symbolsEnglish)) {
             val k = keys(l).singleOrNull { it.kind == KeyKind.NUMBERS }
             assertNotNull(k)
             assertEquals("123", k!!.label)
@@ -60,7 +60,7 @@ class LayoutsTest {
 
     @Test
     fun numbersKeyIsRightOfSymbolsKey() {
-        for (l in listOf(Layouts.dachen, Layouts.hsu, Layouts.hsuLetters)) {
+        for (l in listOf(Layouts.dachen, Layouts.hsu, Layouts.hsuLetters, Layouts.english)) {
             val row = l.rows.last()
             val i = row.indexOfFirst { it.kind == KeyKind.SYMBOLS }
             assertEquals(KeyKind.NUMBERS, row[i + 1].kind)
@@ -130,6 +130,12 @@ class LayoutsTest {
         assertSame(Layouts.hsuLetters, Layouts.forPage(Page.ZHUYIN, KeyboardType.HSU, true))
         assertSame(Layouts.symbols, Layouts.forPage(Page.SYMBOLS, KeyboardType.HSU, true))
         assertSame(Layouts.numbers, Layouts.forPage(Page.NUMBERS, KeyboardType.DACHEN, false))
+        assertSame(Layouts.symbolsEnglish, Layouts.forPage(Page.SYMBOLS, KeyboardType.DACHEN, false, Lang.EN))
+        assertSame(Layouts.numbersEnglish, Layouts.forPage(Page.NUMBERS, KeyboardType.HSU, false, Lang.EN))
+        assertSame(Layouts.english, Layouts.forPage(Page.ENGLISH, KeyboardType.DACHEN, false, Lang.EN))
+        assertSame(Layouts.english, Layouts.forPage(Page.ENGLISH, KeyboardType.HSU, true, Lang.EN))
+        assertSame(Layouts.englishShift, Layouts.forPage(Page.ENGLISH, KeyboardType.HSU, false, Lang.EN, Shift.ONCE))
+        assertSame(Layouts.englishCaps, Layouts.forPage(Page.ENGLISH, KeyboardType.DACHEN, false, Lang.EN, Shift.LOCK))
     }
 
     // ---- Which page opens for which field ----
@@ -165,16 +171,147 @@ class LayoutsTest {
     }
 
     @Test
-    fun textPasswordOpensSymbolsAndDisablesZhuyin() {
+    fun textPasswordOpensEnglishAndDisablesZhuyin() {
         for (v in listOf(
             EditorInfo.TYPE_TEXT_VARIATION_PASSWORD,
             EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
             EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD,
         )) {
             val f = field(EditorInfo.TYPE_CLASS_TEXT, v)
-            assertEquals(Page.SYMBOLS, f.startPage)
+            assertEquals(Page.ENGLISH, f.startPage)
             assertFalse(f.zhuyinEnabled)
+            assertEquals(Lang.EN, f.startLang(Lang.ZH))
         }
+    }
+
+    @Test
+    fun emailAndWebAddressFieldsOpenEnglishButKeepZhuyin() {
+        assertEquals(EditorInfo.TYPE_TEXT_VARIATION_URI, 0x10)
+        assertEquals(EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, 0x20)
+        assertEquals(EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, 0xd0)
+        for (v in listOf(
+            EditorInfo.TYPE_TEXT_VARIATION_URI,
+            EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+        )) {
+            val f = field(EditorInfo.TYPE_CLASS_TEXT, v)
+            assertEquals(Page.ENGLISH, f.startPage)
+            assertTrue(f.zhuyinEnabled)
+            assertEquals(Lang.EN, f.startLang(Lang.ZH))
+        }
+    }
+
+    @Test
+    fun textFieldStartsInTheLanguageChosenLast() {
+        val f = field(EditorInfo.TYPE_CLASS_TEXT)
+        assertEquals(Lang.ZH, f.startLang(Lang.ZH))
+        assertEquals(Lang.EN, f.startLang(Lang.EN))
+        // A number field keeps the chosen language too: its back key goes to that language.
+        assertEquals(Lang.EN, field(EditorInfo.TYPE_CLASS_NUMBER).startLang(Lang.EN))
+    }
+
+    // ---- Chinese / English ----
+
+    @Test
+    fun langKeyIsOnTheZhuyinAndEnglishPagesRightOfTheGlobe() {
+        for ((l, label) in listOf(
+            Layouts.dachen to Layouts.LANG_ZH, Layouts.hsu to Layouts.LANG_ZH,
+            Layouts.hsuLetters to Layouts.LANG_ZH, Layouts.english to Layouts.LANG_EN,
+        )) {
+            val row = l.rows.last()
+            val k = keys(l).single { it.kind == KeyKind.LANG }
+            assertEquals("LANG", k.name)
+            assertEquals(label, k.label) // the language of the page (drawn in the accent color)
+            assertEquals(KeyKind.GLOBE, row[row.indexOf(k) - 1].kind)
+        }
+    }
+
+    @Test
+    fun symbolAndNumberPagesHaveNoLangKey() {
+        for (l in listOf(Layouts.symbols, Layouts.symbolsEnglish, Layouts.numbers, Layouts.numbersEnglish)) {
+            assertTrue(keys(l).none { it.kind == KeyKind.LANG })
+        }
+    }
+
+    @Test
+    fun symbolAndNumberPagesGoBackToTheLanguageUsedLast() {
+        assertEquals("ㄅㄆ", keys(Layouts.symbols).single { it.kind == KeyKind.ZHUYIN_PAGE }.label)
+        assertEquals("注音", keys(Layouts.numbers).single { it.kind == KeyKind.ZHUYIN_PAGE }.label)
+        for (l in listOf(Layouts.symbolsEnglish, Layouts.numbersEnglish)) {
+            assertTrue(keys(l).none { it.kind == KeyKind.ZHUYIN_PAGE })
+            val k = keys(l).single { it.kind == KeyKind.ENGLISH_PAGE }
+            assertEquals("ABC", k.label)
+            assertEquals("ABC", k.name)
+        }
+        // Apart from the back key, the English variants are the same pages.
+        for ((a, b) in listOf(Layouts.symbols to Layouts.symbolsEnglish, Layouts.numbers to Layouts.numbersEnglish)) {
+            val na = keys(a).filter { it.kind != KeyKind.ZHUYIN_PAGE }.map { it.name }
+            val nb = keys(b).filter { it.kind != KeyKind.ENGLISH_PAGE }.map { it.name }
+            assertEquals(na, nb)
+        }
+    }
+
+    @Test
+    fun englishPageHasAllLettersInQwertyOrder() {
+        val rows = Layouts.english.rows
+        assertEquals(4, rows.size)
+        assertEquals("qwertyuiop".map { "en-$it" }, rows[0].map { it.name })
+        assertEquals("asdfghjkl".map { "en-$it" }, rows[1].map { it.name })
+        assertEquals(listOf("SHIFT") + "zxcvbnm".map { "en-$it" } + "BACKSPACE", rows[2].map { it.name })
+        assertEquals(
+            listOf("SYMBOLS", "NUMBERS", "GLOBE", "LANG", ",", "SPACE", ".", "ENTER"),
+            rows[3].map { it.name },
+        )
+    }
+
+    @Test
+    fun englishLettersAreTextKeysThatSendThemselves() {
+        val letters = keys(Layouts.english).filter { it.name.startsWith("en-") }
+        assertEquals(26, letters.size)
+        for (k in letters) {
+            assertEquals(KeyKind.TEXT, k.kind)
+            assertEquals(k.name.removePrefix("en-"), k.text)
+            assertEquals(k.text, k.label)
+            assertNull(k.longText)
+        }
+    }
+
+    @Test
+    fun englishShiftMakesCapitals() {
+        for (shift in listOf(Shift.ONCE, Shift.LOCK)) {
+            val letters = keys(Layouts.english(shift)).filter { it.name.startsWith("en-") }
+            for (k in letters) {
+                assertEquals(k.name.removePrefix("en-").uppercase(), k.text)
+                assertEquals(k.text, k.label)
+            }
+        }
+        // The key names do not change with shift, so the test scripts find the same keys.
+        assertEquals(keys(Layouts.english).map { it.name }, keys(Layouts.englishCaps).map { it.name })
+    }
+
+    @Test
+    fun englishShiftKeyShowsItsState() {
+        fun label(l: Layout) = keys(l).single { it.kind == KeyKind.SHIFT }.label
+        assertEquals("⇧", label(Layouts.english(Shift.OFF)))
+        assertEquals("⬆", label(Layouts.english(Shift.ONCE)))
+        assertEquals("⇪", label(Layouts.english(Shift.LOCK)))
+    }
+
+    @Test
+    fun englishPunctuationIsHalfWidth() {
+        for (k in texts(Layouts.english).filter { !it.name.startsWith("en-") }) {
+            for (o in listOfNotNull(k.text, k.longText)) assertTrue("'$o'", o.length == 1 && o[0].code in 0x21..0x7e)
+        }
+    }
+
+    @Test
+    fun shiftCycleAndOneLetter() {
+        assertEquals(Shift.ONCE, Shift.OFF.next())
+        assertEquals(Shift.LOCK, Shift.ONCE.next())
+        assertEquals(Shift.OFF, Shift.LOCK.next())
+        assertEquals(Shift.OFF, Shift.ONCE.afterLetter())
+        assertEquals(Shift.LOCK, Shift.LOCK.afterLetter())
+        assertEquals(Shift.OFF, Shift.OFF.afterLetter())
     }
 
     @Test

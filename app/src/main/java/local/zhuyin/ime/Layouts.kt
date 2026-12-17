@@ -1,12 +1,37 @@
 package local.zhuyin.ime
 
-// Key tables for the Dachen keyboard, the Hsu keyboard and the symbol page.
+// Key tables for the Dachen keyboard, the Hsu keyboard, the English keyboard, the symbol page and the numbers.
 // Pure Kotlin (no Android classes), so unit tests can check them.
 
-enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, NUMBERS, ZHUYIN_PAGE, GLOBE, NONE }
+/**
+ * Kinds of keys. [ZHUYIN_PAGE] goes back to the Zhuyin page, [ENGLISH_PAGE] back to the English page
+ * (the symbol and number pages have one of the two, the language that was used last).
+ * [LANG] switches between Chinese (Zhuyin) and English. [SHIFT] is the shift key of the English page.
+ */
+enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, NUMBERS, ZHUYIN_PAGE, ENGLISH_PAGE, LANG, SHIFT, GLOBE, NONE }
 
-/** The page the keyboard shows: Zhuyin keys (Dachen or Hsu), symbols, or numbers. */
-enum class Page { ZHUYIN, SYMBOLS, NUMBERS }
+/** The page the keyboard shows: Zhuyin keys (Dachen or Hsu), English letters, symbols, or numbers. */
+enum class Page { ZHUYIN, ENGLISH, SYMBOLS, NUMBERS }
+
+/** The input language: Chinese (Zhuyin) or English. Decides which page the symbol and number pages go back to. */
+enum class Lang { ZH, EN }
+
+/**
+ * Shift of the English page. A tap goes OFF -> ONCE -> LOCK -> OFF.
+ * ONCE: the next letter is a capital, then shift is off again. LOCK: capitals until shift is tapped again.
+ */
+enum class Shift {
+    OFF, ONCE, LOCK;
+
+    fun next(): Shift = when (this) {
+        OFF -> ONCE
+        ONCE -> LOCK
+        LOCK -> OFF
+    }
+
+    /** The state after a letter was typed. */
+    fun afterLetter(): Shift = if (this == ONCE) OFF else this
+}
 
 /**
  * One key.
@@ -48,9 +73,16 @@ object Layouts {
 
     private fun numbersKey() = Key(KeyKind.NUMBERS, "123", name = "NUMBERS", weight = 1.25f)
 
+    /**
+     * The Chinese/English key. Its label is the language of the page it is on ("中" or "英"):
+     * the keyboard draws both characters and shows that one in the accent color.
+     */
+    private fun langKey(lang: Lang) =
+        Key(KeyKind.LANG, if (lang == Lang.ZH) LANG_ZH else LANG_EN, name = "LANG", weight = 1.25f)
+
     private fun functionRow(): List<Key> = listOf(
         Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
-        numbersKey(), globe, comma, space(2f), period, enter(),
+        numbersKey(), globe, langKey(Lang.ZH), comma, space(2f), period, enter(),
     )
 
     val dachen = Layout(
@@ -115,14 +147,66 @@ object Layouts {
         )
     )
 
-    val symbols = Layout(
+    // English: QWERTY letters, sent as they are (no composition). Key names are "en-a" ... "en-z",
+    // so they differ from the Hsu keys "a" ... "z" in the key log of the debug build.
+    private fun englishKey(letter: Char, upper: Boolean): Key {
+        val c = if (upper) letter.uppercaseChar().toString() else letter.toString()
+        return Key(KeyKind.TEXT, c, name = "en-$letter", text = c, size = LETTER_SIZE)
+    }
+
+    private fun shiftKey(shift: Shift) = Key(
+        KeyKind.SHIFT,
+        when (shift) {
+            Shift.OFF -> "⇧"
+            Shift.ONCE -> "⬆"
+            Shift.LOCK -> "⇪"
+        },
+        name = "SHIFT", weight = 1.5f, size = 20f,
+    )
+
+    private fun englishLayout(shift: Shift): Layout {
+        val upper = shift != Shift.OFF
+        return Layout(
+            listOf(
+                "qwertyuiop".map { englishKey(it, upper) },
+                "asdfghjkl".map { englishKey(it, upper) },
+                listOf(shiftKey(shift)) + "zxcvbnm".map { englishKey(it, upper) } +
+                    Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE", weight = 1.5f),
+                listOf(
+                    Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
+                    numbersKey(), globe, langKey(Lang.EN),
+                    text(",", ",", longText = "?"),
+                    Key(KeyKind.SPACE, "space", name = "SPACE", weight = 2f),
+                    text(".", ".", longText = "!"),
+                    enter(),
+                ),
+            )
+        )
+    }
+
+    val english = englishLayout(Shift.OFF)
+    val englishShift = englishLayout(Shift.ONCE)
+    val englishCaps = englishLayout(Shift.LOCK)
+
+    fun english(shift: Shift): Layout = when (shift) {
+        Shift.OFF -> english
+        Shift.ONCE -> englishShift
+        Shift.LOCK -> englishCaps
+    }
+
+    /** The key that goes back to the letters: "ㄅㄆ" (or "注音") to Zhuyin, "ABC" to English. */
+    private fun backKey(lang: Lang, zhLabel: String) =
+        if (lang == Lang.ZH) Key(KeyKind.ZHUYIN_PAGE, zhLabel, name = "ZHUYIN", weight = 1.5f)
+        else Key(KeyKind.ENGLISH_PAGE, "ABC", name = "ABC", weight = 1.5f)
+
+    private fun symbolsLayout(lang: Lang) = Layout(
         listOf(
             "1234567890".map { text(it.toString()) },
             listOf("，", "。", "、", "？", "！", "；", "：", "…", "——", "～").map { text(it) },
             listOf("「", "」", "『", "』", "（", "）", "《", "》", "〈", "〉").map { text(it) },
             listOf("@", "#", "$", "%", "&", "*", "+", "-", "=", "/").map { text(it) },
             listOf(
-                Key(KeyKind.ZHUYIN_PAGE, "ㄅㄆ", name = "ZHUYIN", weight = 1.5f),
+                backKey(lang, "ㄅㄆ"),
                 numbersKey(),
                 globe,
                 text("."), text(","),
@@ -133,18 +217,21 @@ object Layouts {
         )
     )
 
+    val symbols = symbolsLayout(Lang.ZH)
+    val symbolsEnglish = symbolsLayout(Lang.EN)
+
     // Big keys for numbers. Everything is half-width. Same height as the Dachen page (5 rows).
     private fun num(c: String, longText: String? = null) =
         Key(KeyKind.TEXT, c, name = c, text = c, longText = longText, size = NUMBER_SIZE)
 
-    val numbers = Layout(
+    private fun numbersLayout(lang: Lang) = Layout(
         listOf(
             listOf(num("1"), num("2"), num("3"), Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE")),
             listOf(num("4"), num("5"), num("6"), num("-", "+")),
             listOf(num("7"), num("8"), num("9"), num("/", "*")),
             listOf(num(".", "%"), num("0"), num(",", "#"), num(":", "=")),
             listOf(
-                Key(KeyKind.ZHUYIN_PAGE, "注音", name = "ZHUYIN", weight = 1.5f),
+                backKey(lang, "注音"),
                 Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
                 globe,
                 space(2f),
@@ -153,12 +240,25 @@ object Layouts {
         )
     )
 
+    val numbers = numbersLayout(Lang.ZH)
+    val numbersEnglish = numbersLayout(Lang.EN)
+
     fun forType(type: KeyboardType): Layout = if (type == KeyboardType.DACHEN) dachen else hsu
 
-    /** The layout of a page. [hsuLettersOnly] only matters for the Hsu keyboard. */
-    fun forPage(page: Page, type: KeyboardType, hsuLettersOnly: Boolean = false): Layout = when (page) {
-        Page.SYMBOLS -> symbols
-        Page.NUMBERS -> numbers
+    /**
+     * The layout of a page. [hsuLettersOnly] only matters for the Hsu keyboard, [shift] only for the
+     * English page. [lang] decides where the symbol and number pages go back to.
+     */
+    fun forPage(
+        page: Page,
+        type: KeyboardType,
+        hsuLettersOnly: Boolean = false,
+        lang: Lang = Lang.ZH,
+        shift: Shift = Shift.OFF,
+    ): Layout = when (page) {
+        Page.SYMBOLS -> if (lang == Lang.EN) symbolsEnglish else symbols
+        Page.NUMBERS -> if (lang == Lang.EN) numbersEnglish else numbers
+        Page.ENGLISH -> english(shift)
         Page.ZHUYIN -> when {
             type == KeyboardType.DACHEN -> dachen
             hsuLettersOnly -> hsuLetters
@@ -168,15 +268,30 @@ object Layouts {
 
     const val NUMBER_SIZE = 28f
     const val LETTER_SIZE = 24f
+    const val LANG_ZH = "中"
+    const val LANG_EN = "英"
 }
 
-/** What the keyboard does for the kind of input field. Pure, so it can be tested. */
-class FieldKind(val password: Boolean, val numeric: Boolean) {
-    /** The page to open for a new field. */
-    val startPage: Page get() = if (numeric) Page.NUMBERS else if (password) Page.SYMBOLS else Page.ZHUYIN
+/**
+ * What the keyboard does for the kind of input field. Pure, so it can be tested.
+ * [latin]: an e-mail address or web address field, where English is wanted first.
+ */
+class FieldKind(val password: Boolean, val numeric: Boolean, val latin: Boolean = false) {
+    /**
+     * The page to open for a new field. [Page.ZHUYIN] means "the language the user chose last"
+     * (the service turns it into the English page when English was chosen).
+     */
+    val startPage: Page get() = when {
+        numeric -> Page.NUMBERS
+        password || latin -> Page.ENGLISH
+        else -> Page.ZHUYIN
+    }
 
-    /** False in password fields: the key back to Zhuyin does nothing. */
+    /** False in password fields: Zhuyin keys and the way back to Zhuyin do nothing. */
     val zhuyinEnabled: Boolean get() = !password
+
+    /** The language of a new field, given the one the user chose last. */
+    fun startLang(chosen: Lang): Lang = if (password || latin) Lang.EN else chosen
 
     companion object {
         // Values of android.view.inputmethod.EditorInfo (compile-time constants, copied here to stay free of Android).
@@ -190,6 +305,9 @@ class FieldKind(val password: Boolean, val numeric: Boolean) {
         private const val TEXT_VISIBLE_PASSWORD = 0x90
         private const val TEXT_WEB_PASSWORD = 0xe0
         private const val NUMBER_PASSWORD = 0x10
+        private const val TEXT_URI = 0x10
+        private const val TEXT_EMAIL_ADDRESS = 0x20
+        private const val TEXT_WEB_EMAIL_ADDRESS = 0xd0
 
         fun of(inputType: Int): FieldKind {
             val cls = inputType and CLASS_MASK
@@ -198,7 +316,9 @@ class FieldKind(val password: Boolean, val numeric: Boolean) {
                 (variation == TEXT_PASSWORD || variation == TEXT_VISIBLE_PASSWORD || variation == TEXT_WEB_PASSWORD)) ||
                 (cls == CLASS_NUMBER && variation == NUMBER_PASSWORD)
             val numeric = cls == CLASS_NUMBER || cls == CLASS_PHONE || cls == CLASS_DATETIME
-            return FieldKind(password, numeric)
+            val latin = cls == CLASS_TEXT &&
+                (variation == TEXT_URI || variation == TEXT_EMAIL_ADDRESS || variation == TEXT_WEB_EMAIL_ADDRESS)
+            return FieldKind(password, numeric, latin)
         }
     }
 }

@@ -8,6 +8,7 @@ object Prefs {
     private const val KEYBOARD = "keyboard"
     private const val HSU_VIEW = "hsu_view"
     private const val ASSOC = "assoc"
+    private const val LANG = "lang"
 
     fun keyboard(context: Context): KeyboardType {
         val v = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEYBOARD, "dachen")
@@ -29,6 +30,15 @@ object Prefs {
 
     fun setAssocEnabled(context: Context, on: Boolean) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(ASSOC, on).apply()
+    }
+
+    /** The language chosen last with the 中/英 key (kept across fields and restarts). Default: Chinese. */
+    fun lang(context: Context): Lang =
+        if (context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(LANG, "zh") == "en") Lang.EN else Lang.ZH
+
+    fun setLang(context: Context, lang: Lang) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(LANG, if (lang == Lang.EN) "en" else "zh").apply()
     }
 
     fun setKeyboard(context: Context, type: KeyboardType) {

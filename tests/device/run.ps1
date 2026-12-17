@@ -224,14 +224,14 @@ function Test-Keyboard([string]$Kb) {
 
     # 9. Password, search and number fields.
     Focus-Field 'trial_password'
-    $map = Get-KeyMap -Expect 'ZHUYIN'
-    Assert-True "$Kb/9a 密碼框：直接開符號頁、停用組字" ($map.ContainsKey('ZHUYIN') -and -not $map.ContainsKey($S.Ni[0])) "keys=$($map.Count)"
-    Tap-Key '1'
-    Tap-Key '2'
-    Tap-Key 'ZHUYIN'
+    $map = Get-KeyMap -Expect 'en-a'
+    Assert-True "$Kb/9a 密碼框：直接開英文頁、停用組字" ($map.ContainsKey('en-a') -and $map.ContainsKey('LANG') -and -not $map.ContainsKey($S.Ni[0])) "keys=$($map.Count)"
+    Tap-Key 'en-a'
+    Tap-Key 'en-b'
+    Tap-Key 'LANG'
     Start-Sleep -Milliseconds 800
     $map = Get-KeyMap
-    Assert-True "$Kb/9b 密碼框：按「ㄅㄆ」沒有反應" (-not $map.ContainsKey($S.Ni[0])) ''
+    Assert-True "$Kb/9b 密碼框：按「中英」沒有反應" ($map.ContainsKey('en-a') -and -not $map.ContainsKey($S.Ni[0])) ''
     $pw = Read-Field 'trial_password'
     Assert-Equal "$Kb/9c 密碼框收到 2 個字元" $pw.Length 2
     Save-Shot "$Kb-password" | Out-Null

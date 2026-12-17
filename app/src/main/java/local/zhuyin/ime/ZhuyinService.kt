@@ -27,6 +27,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     // State of the current input field.
     private var mode = Page.ZHUYIN
+    private var lang = Lang.ZH // language of this field: where the symbol and number pages go back to
+    private var chosenLang = Lang.ZH // the language chosen last with the 中/英 key (a setting)
+    private var shift = Shift.OFF // shift of the English page
     private var zhuyinEnabled = true
     private var numericField = false
     private var hsuLetters = false // Hsu keys with letters only (setting)
@@ -43,6 +46,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     override fun onCreate() {
         super.onCreate()
         loadType()
+        chosenLang = Prefs.lang(this)
         assocPref = Prefs.assocEnabled(this)
         if (assocPref) AssocStore.preload(this)
     }
@@ -132,7 +136,10 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         zhuyinEnabled = field.zhuyinEnabled
         assoc.enabled = assocPref && zhuyinEnabled // no associated words in a password field
         numericField = numeric
-        mode = field.startPage
+        lang = field.startLang(chosenLang)
+        shift = Shift.OFF
+        // ZHUYIN means "the language page": the English page when English was chosen last.
+        mode = if (field.startPage == Page.ZHUYIN && lang == Lang.EN) Page.ENGLISH else field.startPage
         computeEnter(info)
     }
 
@@ -214,8 +221,10 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         val kb = keyboard ?: return
         kb.zhuyinEnabled = zhuyinEnabled
         kb.enterLabel = enterLabel
-        kb.layout = Layouts.forPage(mode, type, hsuLetters)
+        kb.layout = currentLayout()
     }
+
+    private fun currentLayout(): Layout = Layouts.forPage(mode, type, hsuLetters, lang, shift)
 
     // The candidate bar shows the characters of the Zhuyin that is being typed. With no Zhuyin it shows
     // the associated words (if there are any). The words have no background on the first item,
@@ -296,7 +305,11 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         syncCursor()
         when (key.kind) {
             KeyKind.ZHUYIN -> if (zhuyinEnabled) apply(engine.pressKey(key.code))
-            KeyKind.TEXT -> commitAfterConfirm(key.text)
+            KeyKind.TEXT -> {
+                commitAfterConfirm(key.text)
+                // A one-time shift ends after a letter (not after a comma or a period).
+                if (key.name.startsWith("en-")) setShift(shift.afterLetter())
+            }
             KeyKind.BACKSPACE -> {
                 val r = engine.backspace()
                 if (r.handled) {
@@ -322,6 +335,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
                 showPage(Page.NUMBERS)
             }
             KeyKind.ZHUYIN_PAGE -> if (zhuyinEnabled) showPage(Page.ZHUYIN)
+            KeyKind.ENGLISH_PAGE -> showPage(Page.ENGLISH)
+            KeyKind.LANG -> toggleLang()
+            KeyKind.SHIFT -> setShift(shift.next())
             KeyKind.GLOBE -> switchKeyboard()
             KeyKind.NONE -> {}
         }
@@ -386,9 +402,32 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     private fun showPage(page: Page) {
         mode = page
-        keyboard?.layout = Layouts.forPage(page, type, hsuLetters)
+        if (page == Page.ZHUYIN) lang = Lang.ZH
+        if (page == Page.ENGLISH) lang = Lang.EN
+        if (page != Page.ENGLISH) shift = Shift.OFF
+        keyboard?.layout = currentLayout()
         assoc.clear()
         refreshUi()
+    }
+
+    /**
+     * The 中/英 key: Zhuyin page <-> English page. The unfinished Zhuyin is sent first (its first candidate).
+     * The choice is kept for the next fields (except password, e-mail and web address fields, which start in English).
+     */
+    private fun toggleLang() {
+        if (!zhuyinEnabled) return
+        commitAfterConfirm("")
+        val next = if (mode == Page.ZHUYIN) Lang.EN else Lang.ZH
+        debugLog("lang ${if (next == Lang.EN) "en" else "zh"}")
+        chosenLang = next
+        Prefs.setLang(this, next)
+        showPage(if (next == Lang.EN) Page.ENGLISH else Page.ZHUYIN)
+    }
+
+    private fun setShift(value: Shift) {
+        if (shift == value) return
+        shift = value
+        if (mode == Page.ENGLISH) keyboard?.layout = currentLayout()
     }
 
     private fun onEnter() {

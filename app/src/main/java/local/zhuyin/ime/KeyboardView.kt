@@ -48,7 +48,7 @@ class KeyboardView(context: Context) : View(context) {
             }
         }
 
-    /** False in password fields: the key that goes back to Zhuyin is dimmed and does nothing. */
+    /** False in password fields: the keys that go back to Zhuyin (and the 中/英 key) are dimmed and do nothing. */
     var zhuyinEnabled: Boolean = true
         set(value) {
             if (field != value) {
@@ -70,6 +70,7 @@ class KeyboardView(context: Context) : View(context) {
     private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
     private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
     private val tonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+    private val langPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
 
     private class Placed(val key: Key, val rect: RectF)
 
@@ -145,7 +146,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun usable(key: Key): Boolean = when (key.kind) {
         KeyKind.NONE -> false
-        KeyKind.ZHUYIN_PAGE -> zhuyinEnabled
+        KeyKind.ZHUYIN_PAGE, KeyKind.LANG -> zhuyinEnabled
         else -> true
     }
 
@@ -254,6 +255,8 @@ class KeyboardView(context: Context) : View(context) {
                 else -> palette.key
             }
             if (key.kind == KeyKind.NONE) fill.color = palette.keySpecial
+            // Shift that is on (ONCE or LOCK) gets the color of the first candidate, so it stands out.
+            if (key.kind == KeyKind.SHIFT && key.label != "⇧" && !isPressed) fill.color = palette.firstCandidate
             canvas.drawRoundRect(p.rect, radius, radius, fill)
             drawLabel(canvas, p)
         }
@@ -281,6 +284,10 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawLabel(canvas: Canvas, p: Placed) {
         val key = p.key
         val rect = p.rect
+        if (key.kind == KeyKind.LANG) {
+            drawLang(canvas, p)
+            return
+        }
         val dimmed = !usable(key)
         val textColor = if (dimmed) palette.textDim else palette.text
         val label = if (key.kind == KeyKind.ENTER) enterLabel else key.label
@@ -303,6 +310,48 @@ class KeyboardView(context: Context) : View(context) {
             subPaint.color = palette.textSub
             subPaint.textSize = 11 * density
             canvas.drawText(key.longText, rect.right - 15 * density, rect.top + 14 * density, subPaint)
+        }
+    }
+
+    /**
+     * The 中/英 key: both characters side by side. The language that is on now ([Key.label]) is big, bold
+     * and in the accent color; the other one is small and gray. Dimmed in password fields.
+     */
+    private fun drawLang(canvas: Canvas, p: Placed) {
+        val rect = p.rect
+        val zhOn = p.key.label == Layouts.LANG_ZH
+        val dimmed = !usable(p.key)
+        val on = if (dimmed) palette.textDim else palette.accent
+        val off = if (dimmed) palette.textDim else palette.textSub
+        val big = 18 * density
+        val small = 12 * density
+        val gap = 2 * density
+        langPaint.isFakeBoldText = zhOn
+        langPaint.textSize = if (zhOn) big else small
+        val zhW = langPaint.measureText(Layouts.LANG_ZH)
+        langPaint.isFakeBoldText = !zhOn
+        langPaint.textSize = if (zhOn) small else big
+        val enW = langPaint.measureText(Layouts.LANG_EN)
+        val total = zhW + gap + enW
+        val f = minOf(1f, (rect.width() - LABEL_PAD * density) / total)
+        // Both characters stand on the baseline of the big one, which is centered on the key.
+        langPaint.textSize = big * f
+        val baseline = rect.centerY() - (langPaint.ascent() + langPaint.descent()) / 2
+        var x = rect.centerX() - total * f / 2
+        for ((text, isOn) in listOf(Layouts.LANG_ZH to zhOn, Layouts.LANG_EN to !zhOn)) {
+            langPaint.textSize = (if (isOn) big else small) * f
+            langPaint.isFakeBoldText = isOn
+            langPaint.color = if (isOn) on else off
+            canvas.drawText(text, x, baseline, langPaint)
+            x += langPaint.measureText(text) + gap * f
+        }
+        // A thin line under the language that is on.
+        if (!dimmed) {
+            val w = (if (zhOn) zhW else enW) * f
+            val x0 = if (zhOn) rect.centerX() - total * f / 2 else rect.centerX() + total * f / 2 - w
+            langPaint.color = on
+            val y = rect.bottom - 8 * density
+            canvas.drawRect(x0, y, x0 + w, y + 2 * density, langPaint)
         }
     }
 
