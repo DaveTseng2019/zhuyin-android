@@ -5,7 +5,7 @@
 沒有上架 Google Play，要自己建置安裝。
 
 - 套件名稱：`local.zhuyin.ime`（沒有改名，所以可以直接更新已安裝的版本）
-- 版本：0.5.1（versionCode 7）
+- 版本：0.5.2（versionCode 8）
 - 語言：Kotlin。沒有第三方函式庫。
 - minSdk 26，compileSdk 與 targetSdk 36。
 - 沒有 INTERNET 權限（AndroidManifest 沒有任何 `uses-permission`）。
@@ -118,7 +118,7 @@ commit `77dd797f…` 的 `Source/Data/phrase.occ`，工具會檢查它的 SHA256
 
 ## 測試
 
-### 單元測試（106 項）
+### 單元測試（107 項）
 
 - `AssocTest` 15 項：關聯詞查詢（今→天；今天→的 在 是 有 會 能 氣；臺→灣 北；雜訊規則；生日→快樂；沒有資料的字；點選後接著查；context 只留 3 字；沒有重複；擴充區漢字；資料未載入或關閉時不當掉）。
 - `PageGridTest` 7 項：展開頁排版的純函式（單字是原本的格線、寬的詞換行、點選判斷用同一份結果、欄數公式）。
@@ -198,6 +198,21 @@ debug log 的 `cands …` 行最後多了 ` assoc=0|1`（1＝候選列顯示的�
   候選列是自繪的，uiautomator 讀不到，所以用「點第 1 個候選字、讀試打框」判斷順序，另存截圖。結果與截圖在 `C:\_NoBak\zhuyin-android\learn\`。
   沒有測：實機、「不要個人化學習」欄位（只有邏輯與單元測試）。
 
+0.5.2 的連點測試（A2b，只用大千；`run.ps1` 的 A2b 項就是它，另有單獨的 `a2b.ps1`）：
+
+```
+powershell -File tests\device\a2b.ps1 [-Runs 20] [-Load 4] [-Tag a2b]
+```
+
+- 做法：先慢慢點三次第一個關聯詞，記下結果；再清空輸入框，在同一個 `adb shell` 裡連續送「ㄋㄧˇ、空白、點第一個關聯詞 ×3、ㄏㄠˇ、空白」，讀輸入框，要等於「慢點的結果 ＋ 好」。
+- 原因（0.5.1 以前）：候選列與展開頁的 `GestureDetector` 預設開著雙擊偵測。兩下點擊間隔 40～300 ms 且位置相近時，第二下變成 `onDoubleTap`，不呼叫 `onSingleTapUp`，所以沒有選字。
+  （用暫時的觸控 log 查到，log 沒有留在程式裡。）空閒的模擬器上通過率隨主機負載漂動，所以單次通過不代表沒事。
+- 修正（0.5.2）：兩個 `GestureDetector` 都呼叫 `setOnDoubleTapListener(null)`（Android 官方：傳 null 就停止偵測雙擊）。
+- 結果（2026-12-18，模擬器 Android 14，模擬器上同時跑 4 個 `yes` 吃 CPU）：修正前（0.5.1）10 次只通過 1 次（9 次得到「你們的好」，少一個「話」）；
+  修正後（0.5.2）負載下 20/20、無負載 20/20。限制：只在一台模擬器上量，次數不多；實機沒有量。
+- `-Load N` 在模擬器上開 N 個 `yes` 迴圈，結束時 `pkill yes`；這個選項只在 `a2b.ps1`，`run.ps1` 沒有。
+  結果在 `C:\_NoBak\zhuyin-android\a2b\<Tag>\results.txt`，每次一個 log（失敗是 `run-N.log`，通過是 `pass-N.log`）。
+
 座標來自 debug 版的 log（鍵名與座標），測試不寫死座標。
 測試失敗要照實寫進 `result.txt`，不要為了通過而改測試。
 
@@ -241,6 +256,7 @@ release 版的冒煙測試：`tests\device\release-smoke.ps1`（先用 `-Record`
 - 自動測試只在模擬器跑。實機（Galaxy A52s）是人工試用：打字、候選字、許氏字母鍵面、數字版面、關聯詞、齒輪都正常。
   實機的多點觸控（手指重疊的真實時間）沒有專門測，只用 `sendevent` 在模擬器送過。
 - release 版用 debug keystore 簽章，不能拿去上架。
+- `run.ps1` 的許氏「123」測試（12a）在 0.5.2 的一次完整跑曾失敗（`key 1 not on screen`），只重跑許氏就通過；推測是切到數字版面後 log 時序的偶發，沒有驗證。
 - 「退格後馬上打字」的游標競爭，在修正前的模擬器測試沒有重現（10 次都對）。修正靠邏輯與單元測試（`CursorTrackerTest`）保證，沒有模擬器上的失敗證據。
 - Chrome 網頁輸入框在修正前就能連打「你好」，所以 Chrome 沒有重現輸入框重設的問題；重現靠 debug 版的試打框。
 - 聲調符號是字型的字形放大 1.6 倍；字形本身很小，放大後仍比注音符號小。

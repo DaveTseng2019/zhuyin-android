@@ -99,7 +99,11 @@ class CandidatePage(context: Context) : View(context) {
             postInvalidateOnAnimation()
             return true
         }
-    })
+    }).also {
+        // Turn double-tap detection off: with it on, the second of two quick taps becomes onDoubleTap
+        // and onSingleTapUp is never called, so that tap picks nothing.
+        it.setOnDoubleTapListener(null)
+    }
 
     private fun setScroll(v: Float) {
         scrollPos = v.coerceIn(0f, maxScroll())

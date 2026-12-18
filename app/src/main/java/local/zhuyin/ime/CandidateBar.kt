@@ -143,7 +143,11 @@ class CandidateBar(context: Context) : View(context) {
             postInvalidateOnAnimation()
             return true
         }
-    })
+    }).also {
+        // Turn double-tap detection off: with it on, the second of two quick taps (40-300 ms apart, same place)
+        // becomes onDoubleTap and onSingleTapUp is never called, so that tap picks nothing.
+        it.setOnDoubleTapListener(null)
+    }
 
     /** The gear shows only when the bar has nothing else: no Zhuyin and no candidates or associated words. */
     private fun showGear(): Boolean = preedit.isEmpty() && candidates.isEmpty()
