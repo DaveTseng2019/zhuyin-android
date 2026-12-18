@@ -151,6 +151,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         // ZHUYIN means "the language page": the English page when English was chosen last.
         mode = if (field.startPage == Page.ZHUYIN && lang == Lang.EN) Page.ENGLISH else field.startPage
         computeEnter(info)
+        syncLangBar()
     }
 
     private fun computeEnter(info: EditorInfo?) {
@@ -236,6 +237,13 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         kb.zhuyinEnabled = zhuyinEnabled
         kb.enterLabel = enterLabel
         kb.layout = currentLayout()
+        syncLangBar()
+    }
+
+    /** The 中/英 key of the candidate bar: the language of the page, and whether it can be used. */
+    private fun syncLangBar() {
+        bar?.lang = lang
+        bar?.langEnabled = zhuyinEnabled
     }
 
     private fun currentLayout(): Layout = Layouts.forPage(mode, type, hsuLetters, lang, shift)
@@ -351,7 +359,6 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             }
             KeyKind.ZHUYIN_PAGE -> if (zhuyinEnabled) showPage(Page.ZHUYIN)
             KeyKind.ENGLISH_PAGE -> showPage(Page.ENGLISH)
-            KeyKind.LANG -> toggleLang()
             KeyKind.SHIFT -> setShift(shift.next())
             KeyKind.GLOBE -> switchKeyboard()
             KeyKind.NONE -> {}
@@ -370,6 +377,8 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     }
 
     override fun onPick(index: Int) = pick(index)
+
+    override fun onLang() = toggleLang()
 
     private fun pick(index: Int) {
         if (engine.hasComposition) {
@@ -421,6 +430,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         if (page == Page.ENGLISH) lang = Lang.EN
         if (page != Page.ENGLISH) shift = Shift.OFF
         keyboard?.layout = currentLayout()
+        syncLangBar()
         assoc.clear()
         refreshUi()
     }
@@ -432,7 +442,8 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     private fun toggleLang() {
         if (!zhuyinEnabled) return
         commitAfterConfirm("")
-        val next = if (mode == Page.ZHUYIN) Lang.EN else Lang.ZH
+        // Decided by the language of the field, so it also works on the symbol and number pages.
+        val next = if (lang == Lang.ZH) Lang.EN else Lang.ZH
         debugLog("lang ${if (next == Lang.EN) "en" else "zh"}")
         chosenLang = next
         Prefs.setLang(this, next)

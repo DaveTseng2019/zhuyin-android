@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">我的注音</string>
-    <string name="step1">第一步：啟用輸入法。按下面的按鈕，在清單裡打開「我的注音」。Android 會跳出一則警告，說輸入法可能收集輸入的文字。這是所有第三方輸入法都會有的標準警告。本 App 沒有網路權限，不記錄輸入內容。開啟「常用的字排前面」時，只在本機記下各個字的選字次數，可以在下面清除。</string>
+    <string name="step1">第一步：按下面的按鈕，在清單裡打開「我的注音」。</string>
     <string name="btn_enable">開啟輸入法設定</string>
     <string name="step2">第二步：切換到「我的注音」。點任何輸入框，再按下面的按鈕，選「我的注音」。</string>
     <string name="btn_switch">切換輸入法</string>

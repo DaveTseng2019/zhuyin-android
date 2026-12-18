@@ -6,9 +6,9 @@ package local.zhuyin.ime
 /**
  * Kinds of keys. [ZHUYIN_PAGE] goes back to the Zhuyin page, [ENGLISH_PAGE] back to the English page
  * (the symbol and number pages have one of the two, the language that was used last).
- * [LANG] switches between Chinese (Zhuyin) and English. [SHIFT] is the shift key of the English page.
+ * [SHIFT] is the shift key of the English page. (The 中/英 key is not a key of the keyboard: it stands at the left end of the candidate bar.)
  */
-enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, NUMBERS, ZHUYIN_PAGE, ENGLISH_PAGE, LANG, SHIFT, GLOBE, NONE }
+enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, NUMBERS, ZHUYIN_PAGE, ENGLISH_PAGE, SHIFT, GLOBE, NONE }
 
 /** The page the keyboard shows: Zhuyin keys (Dachen or Hsu), English letters, symbols, or numbers. */
 enum class Page { ZHUYIN, ENGLISH, SYMBOLS, NUMBERS }
@@ -73,16 +73,9 @@ object Layouts {
 
     private fun numbersKey() = Key(KeyKind.NUMBERS, "123", name = "NUMBERS", weight = 1.25f)
 
-    /**
-     * The Chinese/English key. Its label is the language of the page it is on ("中" or "英"):
-     * the keyboard draws both characters and shows that one in the accent color.
-     */
-    private fun langKey(lang: Lang) =
-        Key(KeyKind.LANG, if (lang == Lang.ZH) LANG_ZH else LANG_EN, name = "LANG", weight = 1.25f)
-
     private fun functionRow(): List<Key> = listOf(
         Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
-        numbersKey(), globe, langKey(Lang.ZH), comma, space(2f), period, enter(),
+        numbersKey(), globe, comma, space(3.25f), period, enter(),
     )
 
     val dachen = Layout(
@@ -175,9 +168,9 @@ object Layouts {
                     Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE", weight = 1.5f),
                 listOf(
                     Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
-                    numbersKey(), globe, langKey(Lang.EN),
+                    numbersKey(), globe,
                     text(",", ",", longText = "?"),
-                    Key(KeyKind.SPACE, "space", name = "SPACE", weight = 2f),
+                    Key(KeyKind.SPACE, "space", name = "SPACE", weight = 3.25f),
                     text(".", ".", longText = "!"),
                     enter(),
                 ),

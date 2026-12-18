@@ -14,8 +14,9 @@ import android.view.View
 import android.widget.OverScroller
 
 /**
- * The row above the keys. Left: the Zhuyin typed so far. Then the candidates, one row that
- * scrolls sideways. Right: a button that opens the full page of candidates.
+ * The row above the keys. Far left: the 中/英 key (always there). Then the Zhuyin typed so far and the
+ * candidates, one row that scrolls sideways. Right: a button that opens the full page of candidates.
+ * With nothing to show, the gear stands right of the 中/英 key.
  */
 class CandidateBar(context: Context) : View(context) {
     interface Listener {
@@ -23,6 +24,8 @@ class CandidateBar(context: Context) : View(context) {
         fun onToggleExpand()
         /** The gear at the left end of an empty bar was tapped. */
         fun onSettings()
+        /** The 中/英 key at the left end of the bar was tapped (only called when it is enabled). */
+        fun onLang()
     }
 
     var listener: Listener? = null
@@ -35,6 +38,7 @@ class CandidateBar(context: Context) : View(context) {
     private val cellPad = 10 * density
     private val buttonWidth = 48 * density
     private val gearWidth = 52 * density
+    private val langWidth = 52 * density
     private val palette = Palette(context)
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -50,6 +54,23 @@ class CandidateBar(context: Context) : View(context) {
     private val arrow = Path()
     private val gear = Path()
     private var gearPressed = false
+    private var langPressed = false
+    private val langPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT }
+
+    /** The language of the page now (the big one of the 中/英 mark). */
+    var lang: Lang = Lang.ZH
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** False in fields where Zhuyin is off (password): the mark is dimmed and a tap does nothing. */
+    var langEnabled: Boolean = true
+        set(value) {
+            field = value
+            if (!value) langPressed = false
+            invalidate()
+        }
 
     private var preedit: String = ""
     private var highlightFirst = true
@@ -69,7 +90,12 @@ class CandidateBar(context: Context) : View(context) {
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
             scroller.forceFinished(true)
-            if (showGear() && e.x < gearWidth) {
+            if (e.x < langWidth) {
+                if (langEnabled) {
+                    langPressed = true
+                    invalidate()
+                }
+            } else if (showGear() && e.x < langWidth + gearWidth) {
                 gearPressed = true
                 invalidate()
             }
@@ -77,8 +103,12 @@ class CandidateBar(context: Context) : View(context) {
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (e.x < langWidth) {
+                if (langEnabled) listener?.onLang()
+                return true
+            }
             if (showGear()) {
-                if (e.x < gearWidth) listener?.onSettings()
+                if (e.x < langWidth + gearWidth) listener?.onSettings()
                 return true
             }
             if (candidates.isEmpty()) return false
@@ -106,7 +136,7 @@ class CandidateBar(context: Context) : View(context) {
     /** The gear shows only when the bar has nothing else: no Zhuyin and no candidates or associated words. */
     private fun showGear(): Boolean = preedit.isEmpty() && candidates.isEmpty()
 
-    private fun areaLeft(): Float = if (preedit.isEmpty()) 0f else preeditPaint.measureText(preedit) + 2 * cellPad
+    private fun areaLeft(): Float = langWidth + (if (preedit.isEmpty()) 0f else preeditPaint.measureText(preedit) + 2 * cellPad)
     private fun areaRight(): Float = width - buttonWidth
     private fun maxScroll(): Float = maxOf(0f, contentWidth - (areaRight() - areaLeft()))
 
@@ -202,8 +232,9 @@ class CandidateBar(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val handled = gestures.onTouchEvent(event)
-        if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) && gearPressed) {
+        if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) && (gearPressed || langPressed)) {
             gearPressed = false
+            langPressed = false
             invalidate()
         }
         return handled
@@ -214,20 +245,28 @@ class CandidateBar(context: Context) : View(context) {
         val h = height.toFloat()
         val left = areaLeft()
         val right = areaRight()
+        // The 中/英 key: always there, with a line on its right.
+        if (langPressed) {
+            // Same pressed look as a candidate that Space would send.
+            fill.color = palette.firstCandidate
+            canvas.drawRoundRect(RectF(2 * density, 4 * density, langWidth - 2 * density, h - 4 * density), 8 * density, 8 * density, fill)
+        }
+        LangGlyph.draw(canvas, langPaint, RectF(0f, 0f, langWidth, h), lang == Lang.ZH, !langEnabled, palette, density)
+        line.color = palette.divider
+        canvas.drawLine(langWidth, 8 * density, langWidth, h - 8 * density, line)
         if (showGear()) {
             if (gearPressed) {
-                // Same pressed look as a candidate that Space would send.
                 fill.color = palette.firstCandidate
-                canvas.drawRoundRect(RectF(2 * density, 4 * density, gearWidth - 2 * density, h - 4 * density), 8 * density, 8 * density, fill)
+                canvas.drawRoundRect(RectF(langWidth + 2 * density, 4 * density, langWidth + gearWidth - 2 * density, h - 4 * density), 8 * density, 8 * density, fill)
             }
             fill.color = palette.textSub
-            buildGear(gearWidth / 2, h / 2, 11 * density)
+            buildGear(langWidth + gearWidth / 2, h / 2, 11 * density)
             canvas.drawPath(gear, fill)
         }
         if (preedit.isNotEmpty()) {
             preeditPaint.color = palette.accent
             val y = h / 2 - (preeditPaint.ascent() + preeditPaint.descent()) / 2
-            canvas.drawText(preedit, cellPad, y, preeditPaint)
+            canvas.drawText(preedit, langWidth + cellPad, y, preeditPaint)
         }
         if (candidates.isNotEmpty()) {
             canvas.save()
@@ -273,9 +312,11 @@ class CandidateBar(context: Context) : View(context) {
             val loc = IntArray(2)
             getLocationOnScreen(loc)
             // Where the gear is (screen pixels), or -1,-1 when the bar does not show it.
-            val gearAt = if (showGear()) "${loc[0] + (gearWidth / 2).toInt()},${loc[1] + height / 2}" else "-1,-1"
+            val gearAt = if (showGear()) "${loc[0] + (langWidth + gearWidth / 2).toInt()},${loc[1] + height / 2}" else "-1,-1"
+            // Where the 中/英 key is (screen pixels). It is always there.
+            val langAt = "${loc[0] + (langWidth / 2).toInt()},${loc[1] + height / 2}"
             if (candidates.isEmpty()) {
-                Log.d(KeyboardView.TAG, "cands count=0 shown=0 expand=0,0 assoc=0 gear=$gearAt")
+                Log.d(KeyboardView.TAG, "cands count=0 shown=0 expand=0,0 assoc=0 gear=$gearAt lang=$langAt")
                 return@post
             }
             // Debug build only. Index, coordinates and count; never the characters.
@@ -284,7 +325,7 @@ class CandidateBar(context: Context) : View(context) {
                 val x = areaLeft() + cellStarts[it] - scrollPos
                 x >= areaLeft() && x + cellWidths[it] <= areaRight()
             }
-            Log.d(KeyboardView.TAG, "cands count=${candidates.size} shown=${shown.size} expand=${loc[0] + (width - buttonWidth / 2).toInt()},$cy assoc=${if (highlightFirst) 0 else 1} gear=$gearAt")
+            Log.d(KeyboardView.TAG, "cands count=${candidates.size} shown=${shown.size} expand=${loc[0] + (width - buttonWidth / 2).toInt()},$cy assoc=${if (highlightFirst) 0 else 1} gear=$gearAt lang=$langAt")
             for (i in shown.take(12)) {
                 val cx = loc[0] + (areaLeft() + cellStarts[i] + cellWidths[i] / 2 - scrollPos).toInt()
                 Log.d(KeyboardView.TAG, "cand $i $cx $cy")

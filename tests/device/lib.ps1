@@ -163,10 +163,13 @@ function Get-Cands([int]$WaitMs = 3000) {
         $idx = -1
         for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match 'cands count=') { $idx = $i; break } }
         if ($idx -ge 0) {
-            $m = [regex]::Match($lines[$idx], 'count=(\d+) shown=(\d+) expand=(-?\d+),(-?\d+)( assoc=(\d))?( gear=(-?\d+),(-?\d+))?')
+            $m = [regex]::Match($lines[$idx], 'count=(\d+) shown=(\d+) expand=(-?\d+),(-?\d+)( assoc=(\d))?( gear=(-?\d+),(-?\d+))?( lang=(-?\d+),(-?\d+))?')
             # gear=-1,-1: the bar shows no gear (a Zhuyin is being typed, or candidates / words show).
             $gx = if ($m.Groups[8].Success) { [int]$m.Groups[8].Value } else { -1 }
             $gy = if ($m.Groups[9].Success) { [int]$m.Groups[9].Value } else { -1 }
+            # lang=x,y: the 中/英 key at the left end of the bar.
+            $lx = if ($m.Groups[11].Success) { [int]$m.Groups[11].Value } else { -1 }
+            $ly = if ($m.Groups[12].Success) { [int]$m.Groups[12].Value } else { -1 }
             $cells = @{}
             for ($i = $idx + 1; $i -lt $lines.Count; $i++) {
                 $c = [regex]::Match($lines[$i], 'ZhuyinKeys: cand (\d+) (-?\d+) (-?\d+)$')
@@ -177,6 +180,7 @@ function Get-Cands([int]$WaitMs = 3000) {
                 Expand = @([int]$m.Groups[3].Value, [int]$m.Groups[4].Value); Cells = $cells
                 Assoc = ($m.Groups[6].Value -eq '1')   # true: the bar shows associated words
                 Gear = @($gx, $gy)                     # screen pixels of the gear, or -1,-1 when there is none
+                Lang = @($lx, $ly)                     # screen pixels of the 中/英 key on the bar
             }
         }
         Start-Sleep -Milliseconds 250

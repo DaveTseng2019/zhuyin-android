@@ -213,24 +213,31 @@ class LayoutsTest {
     // ---- Chinese / English ----
 
     @Test
-    fun langKeyIsOnTheZhuyinAndEnglishPagesRightOfTheGlobe() {
-        for ((l, label) in listOf(
-            Layouts.dachen to Layouts.LANG_ZH, Layouts.hsu to Layouts.LANG_ZH,
-            Layouts.hsuLetters to Layouts.LANG_ZH, Layouts.english to Layouts.LANG_EN,
-        )) {
-            val row = l.rows.last()
-            val k = keys(l).single { it.kind == KeyKind.LANG }
-            assertEquals("LANG", k.name)
-            assertEquals(label, k.label) // the language of the page (drawn in the accent color)
-            assertEquals(KeyKind.GLOBE, row[row.indexOf(k) - 1].kind)
-        }
+    fun noPageHasALangKeyOnTheKeyboardAnyMore() {
+        // The 中/英 key moved to the left end of the candidate bar.
+        val all = listOf(
+            Layouts.dachen, Layouts.hsu, Layouts.hsuLetters, Layouts.english, Layouts.englishShift, Layouts.englishCaps,
+            Layouts.symbols, Layouts.symbolsEnglish, Layouts.numbers, Layouts.numbersEnglish,
+        )
+        for (l in all) assertTrue(keys(l).none { it.name == "LANG" })
     }
 
     @Test
-    fun symbolAndNumberPagesHaveNoLangKey() {
-        for (l in listOf(Layouts.symbols, Layouts.symbolsEnglish, Layouts.numbers, Layouts.numbersEnglish)) {
-            assertTrue(keys(l).none { it.kind == KeyKind.LANG })
+    fun spaceKeyTookTheWidthOfTheLangKey() {
+        // Zhuyin pages: 符號 123 🌐 ， 空白 。 Enter. English page: the same with space.
+        for (l in listOf(Layouts.dachen, Layouts.hsu, Layouts.hsuLetters)) {
+            val row = l.rows.last()
+            assertEquals(listOf("SYMBOLS", "NUMBERS", "GLOBE", "，", "SPACE", "。", "ENTER"), row.map { it.name })
+            assertEquals(3.25f, row.single { it.kind == KeyKind.SPACE }.weight)
         }
+        for (l in listOf(Layouts.english, Layouts.englishShift, Layouts.englishCaps)) {
+            val row = l.rows.last()
+            assertEquals(listOf("SYMBOLS", "NUMBERS", "GLOBE", ",", "SPACE", ".", "ENTER"), row.map { it.name })
+            assertEquals(3.25f, row.single { it.kind == KeyKind.SPACE }.weight)
+        }
+        // The bottom row is as wide as before (the weights add up the same).
+        assertEquals(10.5f, Layouts.dachen.rows.last().sumOf { it.weight.toDouble() }.toFloat(), 0.001f)
+        assertEquals(10.5f, Layouts.english.rows.last().sumOf { it.weight.toDouble() }.toFloat(), 0.001f)
     }
 
     @Test
@@ -259,7 +266,7 @@ class LayoutsTest {
         assertEquals("asdfghjkl".map { "en-$it" }, rows[1].map { it.name })
         assertEquals(listOf("SHIFT") + "zxcvbnm".map { "en-$it" } + "BACKSPACE", rows[2].map { it.name })
         assertEquals(
-            listOf("SYMBOLS", "NUMBERS", "GLOBE", "LANG", ",", "SPACE", ".", "ENTER"),
+            listOf("SYMBOLS", "NUMBERS", "GLOBE", ",", "SPACE", ".", "ENTER"),
             rows[3].map { it.name },
         )
     }

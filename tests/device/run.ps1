@@ -225,10 +225,11 @@ function Test-Keyboard([string]$Kb) {
     # 9. Password, search and number fields.
     Focus-Field 'trial_password'
     $map = Get-KeyMap -Expect 'en-a'
-    Assert-True "$Kb/9a 密碼框：直接開英文頁、停用組字" ($map.ContainsKey('en-a') -and $map.ContainsKey('LANG') -and -not $map.ContainsKey($S.Ni[0])) "keys=$($map.Count)"
+    $c = Get-Cands
+    Assert-True "$Kb/9a 密碼框：直接開英文頁、停用組字；候選列最左邊有中英鍵（log 的 lang 座標）" ($map.ContainsKey('en-a') -and -not $map.ContainsKey('LANG') -and $c -and $c.Lang[0] -gt 0 -and -not $map.ContainsKey($S.Ni[0])) "keys=$($map.Count) lang=$($c.Lang -join ',')"
     Tap-Key 'en-a'
     Tap-Key 'en-b'
-    Tap-Key 'LANG'
+    Tap-Xy $c.Lang[0] $c.Lang[1] # the 中/英 key on the candidate bar (dimmed here: no reaction)
     Start-Sleep -Milliseconds 800
     $map = Get-KeyMap
     Assert-True "$Kb/9b 密碼框：按「中英」沒有反應" ($map.ContainsKey('en-a') -and -not $map.ContainsKey($S.Ni[0])) ''
@@ -782,10 +783,10 @@ function Test-Gear([string]$Kb) {
     if ($Kb -eq 'hsu') { Tap-Id 'rb_hsu_zhuyin' }
     [void](Set-AssocSetting $true)
 
-    # 1. The settings page: an empty bar shows the gear, at the left end (52 dp wide cell, so x is about 26 dp).
+    # 1. The settings page: an empty bar shows the gear, right of the 中/英 key (52 dp wide cell after the 52 dp of the key, so x is about 78 dp).
     Start-Field 'trial' $S
     $c = Get-EmptyBar -Key $S.Ni[0]
-    Assert-True "$Kb/G1a 候選列空白：有齒輪（log 的 gear 座標）" ($c -and $c.Count -eq 0 -and $c.Gear[0] -gt 30 -and $c.Gear[0] -lt 130 -and $c.Gear[1] -gt 0) "gear=$($c.Gear -join ',')"
+    Assert-True "$Kb/G1a 候選列空白：有齒輪（log 的 gear 座標）" ($c -and $c.Count -eq 0 -and $c.Gear[0] -gt $c.Lang[0] -and $c.Gear[0] -lt $c.Lang[0] + 200 -and $c.Gear[1] -gt 0) "gear=$($c.Gear -join ',')"
     Save-Shot "$Kb-gear" | Out-Null
     Tap-Keys $S.Ni
     Start-Sleep -Milliseconds 600

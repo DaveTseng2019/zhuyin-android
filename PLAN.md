@@ -55,12 +55,16 @@ Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽�
 
 ## 中英切換（0.4.0）
 - `Page.ENGLISH` 與 `Lang`（ZH、EN）。`lang` 是目前輸入框的語言，決定符號頁與數字版面回去的鍵（`ZHUYIN_PAGE`「ㄅㄆ」／「注音」或 `ENGLISH_PAGE`「ABC」）。
-- 「中英」鍵（`KeyKind.LANG`，名稱 `LANG`）在注音頁與英文頁功能列的 🌐 右邊；符號頁與數字版面沒有（用回去的鍵）。
-  鍵的 `label` 是該頁的語言，`KeyboardView.drawLang` 把「中」「英」並排畫出，目前的語言用強調色、粗體、底線。
+- 「中英」鍵（0.4.0 在功能列；0.5.0 起移到候選列最左邊，任何時候都顯示，寬 52 dp，右邊有分隔線）。列的排列：`[中英] | [注音] [候選字…] | [▼]`；列空白時 `[中英] [齒輪]`。
+  `KeyKind.LANG` 已刪除，最下面一列沒有中英鍵，空白鍵的 `weight` 改成 3.25（注音頁與英文頁）。
+  繪圖在 `LangGlyph.kt`（「中」「英」並排，目前的語言用強調色、粗體、底線；不能用時變淡），`CandidateBar` 使用它。
+  `CandidateBar` 有 `lang`、`langEnabled`，點按呼叫 `Listener.onLang()`；`ZhuyinService` 在 `showPage`、新輸入框、`applyModeToViews` 之後用 `syncLangBar()` 同步。
+  `toggleLang()` 依 `lang`（輸入框的語言）決定下一個語言，所以符號頁與數字版面按也會切到另一個語言的字母頁。
+  debug log：`cands …` 行最後多了 ` lang=x,y`（中英鍵中心的螢幕座標）；齒輪的座標在中英鍵右邊。
 - 英文頁：大千與許氏共用。字母鍵是 `TEXT`，名稱 `en-a`…`en-z`（和許氏的 `a`…`z` 分開，測試腳本才分得出來）。
   `Shift`：OFF → ONCE → LOCK → OFF；ONCE 在送出一個字母後回到 OFF。三種狀態各一個 `Layout`（`Layouts.english(shift)`）。
 - 記住語言：`Prefs.lang`（只有按「中英」鍵時寫入）。新的輸入框：`FieldKind.startLang`——密碼、電子郵件、網址用英文，其他用記住的語言。
-- 密碼框：`zhuyinEnabled` 為 false，「中英」與「ㄅㄆ」鍵變灰、不能用。
+- 密碼框：`zhuyinEnabled` 為 false，候選列的「中英」鍵變淡、點了沒反應；「ㄅㄆ」鍵變灰、不能用。
 
 ## 選字學習（0.5.0）
 - `UserFreq.kt`（純 Kotlin）：次數記在「讀音 + 字」上，大千與許氏共用。`seq` 是遞增整數（不是時間），存檔時一起存，載入後從最大值繼續。上限 5000 筆，超過刪 `seq` 最小的，剩 4500 筆。檔案格式：第一行 `# zhuyin userfreq v1`，每行 `讀音 TAB 字 TAB 次數 TAB seq`；壞行略過。
