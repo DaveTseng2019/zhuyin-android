@@ -6,7 +6,7 @@
 
 ## 目標
 Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽器等所有 App 都能用。
-字典與大千、許氏按鍵對照沿用 `C:\Learning\koreader-zhuyin`（Kindle 版）。
+字典與大千、許氏按鍵對照沿用 [koreader-zhuyin](https://github.com/DaveTseng2019/koreader-zhuyin)（Kindle 版）。
 
 ## 第一版的內容
 - 大千與許氏兩種鍵盤，在設定頁切換。許氏可選「注音符號（角落標字母）」或「只顯示英文字母」的鍵面。

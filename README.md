@@ -1,7 +1,7 @@
 # 我的注音（Android 注音輸入法）
 
 個人用的 Android 注音輸入法，在 Galaxy A52s（Android 14）上實際使用。App 與輸入法清單裡的名稱是「我的注音」。
-有「大千」與「許氏」兩種鍵盤。字典與按鍵對照表取自 Kindle 專案 `koreader-zhuyin`（目前沒有公開；見「建置」一節）。
+有「大千」與「許氏」兩種鍵盤。字典與按鍵對照表取自 Kindle 專案 [koreader-zhuyin](https://github.com/DaveTseng2019/koreader-zhuyin)。
 沒有上架 Google Play，要自己建置安裝。
 
 - 套件名稱：`local.zhuyin.ime`（沒有改名，所以可以直接更新已安裝的版本）
@@ -96,7 +96,8 @@ adb -s <序號> install -r app\build\outputs\apk\debug\app-debug.apk
 4. 在設定頁下方的試打欄位試打。
 
 字典（`dict.txt`）可用 `node tools/gen-dict.mjs <koreader-zhuyin 資料夾>` 重新產生。
-**注意：`koreader-zhuyin` 目前沒有公開。** `dict.txt` 已經放在 repo 裡，所以建置與安裝不需要它。
+`koreader-zhuyin` 的 repo：https://github.com/DaveTseng2019/koreader-zhuyin 。
+`dict.txt` 已經放在 repo 裡，所以建置與安裝不需要它。
 只有「重新產生字典」與 `KindleCompareTest`（找不到比對檔就跳過）需要它。
 關聯詞資料（`assoc.txt`）可用 `node tools/gen-assoc.mjs <phrase.occ>` 重新產生。輸入檔是 McBopomofo
 commit `77dd797f…` 的 `Source/Data/phrase.occ`，工具會檢查它的 SHA256，不符就失敗。
