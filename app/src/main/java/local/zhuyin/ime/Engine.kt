@@ -69,6 +69,8 @@ class CodeTable(dict: Dictionary, symbolToCode: Map<String, String>) {
     val collisions: List<Collision>
     private val prefixSet = HashSet<String>()
     private val shown = HashMap<String, String>()
+    private val dictReadings: Map<String, List<String>> = dict.readings
+    private val owners = HashMap<String, MutableList<String>>() // code -> readings that have this code
 
     private class Owned(val code: String, val reading: String, val symbols: List<String>)
 
@@ -77,7 +79,6 @@ class CodeTable(dict: Dictionary, symbolToCode: Map<String, String>) {
         //        readings, because they only hold BMP Zhuyin symbols and tone marks.
         val readings = dict.readings.keys.sorted()
         val map = LinkedHashMap<String, MutableList<String>>()
-        val owners = HashMap<String, MutableList<String>>()
         val seen = HashMap<String, MutableSet<String>>()
         val owned = ArrayList<Owned>()
         for (reading in readings) {
@@ -148,6 +149,10 @@ class CodeTable(dict: Dictionary, symbolToCode: Map<String, String>) {
 
     fun candidatesFor(code: String): List<String> = candidates[code] ?: emptyList()
 
+    /** The readings that have key code [code] and list [cand] among their characters. */
+    fun readingsOf(code: String, cand: String): List<String> =
+        owners[code]?.filter { dictReadings[it]?.contains(cand) == true } ?: emptyList()
+
     /** True when [code] is a code or the start of a code. */
     fun isPrefix(code: String): Boolean = prefixSet.contains(code)
 
@@ -171,13 +176,65 @@ class CodeTable(dict: Dictionary, symbolToCode: Map<String, String>) {
 /** Result of one key press: text to send now and whether the engine used the key. */
 data class EngineResult(val commit: String, val handled: Boolean)
 
-class Engine(private val table: CodeTable) {
+class Engine(private val table: CodeTable, private val learn: UserFreq? = null) {
     var buffer: String = ""
         private set
 
+    /** Learning on: chosen characters move to the front. */
+    var learning: Boolean = true
+
+    /** Recording on: every character that is sent is counted. Off for fields that ask for no personalized learning. */
+    var record: Boolean = true
+
+    // The sorted list of the last call, valid for one buffer and one state of [learn].
+    private var cacheBuffer = ""
+    private var cacheVersion = -1
+    private var cacheList: List<String> = emptyList()
+
     val hasComposition: Boolean get() = buffer.isNotEmpty()
     val composingText: String get() = if (buffer.isEmpty()) "" else table.display(buffer)
-    val candidates: List<String> get() = if (buffer.isEmpty()) emptyList() else table.candidatesFor(buffer)
+    val candidates: List<String>
+        get() {
+            if (buffer.isEmpty()) return emptyList()
+            val base = table.candidatesFor(buffer)
+            val l = learn
+            if (l == null || !learning || l.size == 0) return base
+            if (cacheVersion == l.version && cacheBuffer == buffer) return cacheList
+            val sorted = sortByUse(base, l)
+            cacheBuffer = buffer
+            cacheVersion = l.version
+            cacheList = sorted
+            return sorted
+        }
+
+    // Learned characters first (count high to low, then the later pick first), then the others in dictionary order.
+    // A character with several readings takes its best entry.
+    private fun sortByUse(base: List<String>, l: UserFreq): List<String> {
+        val learned = ArrayList<Pair<String, Entry>>()
+        val others = ArrayList<String>()
+        for (cand in base) {
+            var best: Entry? = null
+            for (reading in table.readingsOf(buffer, cand)) {
+                val e = l.entry(reading, cand) ?: continue
+                val b = best
+                if (b == null || e.count > b.count || (e.count == b.count && e.seq > b.seq)) best = e
+            }
+            if (best != null && best.count > 0) learned.add(cand to best) else others.add(cand)
+        }
+        if (learned.isEmpty()) return base
+        val result = ArrayList<String>(base.size)
+        learned.sortedWith(compareByDescending<Pair<String, Entry>> { it.second.count }.thenByDescending { it.second.seq })
+            .forEach { result.add(it.first) }
+        result.addAll(others)
+        return result
+    }
+
+    /** Count [cand] for the readings of the current buffer. Call before the buffer is cleared. */
+    private fun learnSent(cand: String) {
+        val l = learn ?: return
+        if (!learning || !record || cand.isEmpty()) return
+        for (reading in table.readingsOf(buffer, cand)) l.record(reading, cand)
+    }
 
     /** A Zhuyin key. [code] is one key code character. */
     fun pressKey(code: String): EngineResult {
@@ -192,6 +249,7 @@ class Engine(private val table: CodeTable) {
             return EngineResult("", true) // nothing to send: ignore the new key
         }
         val sent = cands[0]
+        learnSent(sent)
         buffer = if (table.isPrefix(code)) code else ""
         return EngineResult(sent, true)
     }
@@ -201,6 +259,7 @@ class Engine(private val table: CodeTable) {
         if (buffer.isEmpty()) return EngineResult("", false)
         val cands = candidates
         if (cands.isEmpty()) return EngineResult("", true)
+        learnSent(cands[0])
         buffer = ""
         return EngineResult(cands[0], true)
     }
@@ -216,6 +275,7 @@ class Engine(private val table: CodeTable) {
     fun pick(index: Int): EngineResult {
         val cands = candidates
         if (index !in cands.indices) return EngineResult("", false)
+        learnSent(cands[index])
         buffer = ""
         return EngineResult(cands[index], true)
     }
@@ -223,8 +283,10 @@ class Engine(private val table: CodeTable) {
     /** Send the first candidate if there is one, and clear. Used before punctuation and Enter. */
     fun confirm(): String {
         val cands = candidates
+        val first = cands.firstOrNull() ?: ""
+        learnSent(first)
         buffer = ""
-        return cands.firstOrNull() ?: ""
+        return first
     }
 
     /** Drop the composition without sending anything. */

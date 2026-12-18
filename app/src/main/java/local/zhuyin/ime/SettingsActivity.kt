@@ -1,6 +1,7 @@
 package local.zhuyin.ime
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Build
@@ -70,8 +71,24 @@ class SettingsActivity : Activity() {
         assocBox.isChecked = Prefs.assocEnabled(this)
         assocBox.setOnCheckedChangeListener { _, on -> Prefs.setAssocEnabled(this, on) }
 
+        // Frequently used characters first (default on). The keyboard reads the setting when it opens next.
+        val learnBox = findViewById<CheckBox>(R.id.cb_learn)
+        learnBox.isChecked = Prefs.learnEnabled(this)
+        learnBox.setOnCheckedChangeListener { _, on -> Prefs.setLearnEnabled(this, on) }
+
         // Show which Enter action the keyboard ran. Lets you check "Search" on the search box.
         val result = findViewById<TextView>(R.id.result)
+        findViewById<Button>(R.id.btn_clear_learn).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.clear_learn_title)
+                .setMessage(R.string.clear_learn_message)
+                .setPositiveButton(R.string.clear_learn_yes) { _, _ ->
+                    UserFreqStore.clear(this)
+                    result.text = getString(R.string.result_cleared)
+                }
+                .setNegativeButton(R.string.clear_learn_no, null)
+                .show()
+        }
         val listener = TextView.OnEditorActionListener { _, actionId, _ ->
             result.text = "Enter 動作：$actionId"
             true

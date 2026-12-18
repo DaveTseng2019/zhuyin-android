@@ -1,6 +1,10 @@
 package local.zhuyin.ime
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.util.AtomicFile
+import java.io.File
+import java.util.concurrent.Executors
 
 /** Settings and the dictionary, shared by the service and the settings page. */
 object Prefs {
@@ -9,6 +13,7 @@ object Prefs {
     private const val HSU_VIEW = "hsu_view"
     private const val ASSOC = "assoc"
     private const val LANG = "lang"
+    private const val LEARN = "learn"
 
     fun keyboard(context: Context): KeyboardType {
         val v = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEYBOARD, "dachen")
@@ -30,6 +35,14 @@ object Prefs {
 
     fun setAssocEnabled(context: Context, on: Boolean) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(ASSOC, on).apply()
+    }
+
+    /** Put the characters that were chosen often first (and count the choices). Default: true. */
+    fun learnEnabled(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(LEARN, true)
+
+    fun setLearnEnabled(context: Context, on: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(LEARN, on).apply()
     }
 
     /** The language chosen last with the 中/英 key (kept across fields and restarts). Default: Chinese. */
@@ -58,6 +71,107 @@ object DictStore {
             Dictionary.parse(it.readBytes().toString(Charsets.UTF_8))
         }.also { dict = it }
         CodeTable(d, KeyCodes.of(type))
+    }
+}
+
+/**
+ * The choice counts of the whole process (one [UserFreq]), kept in filesDir/userfreq.txt.
+ * Loaded on first use. Saved on the main thread as a string, written by one background thread.
+ * Every read and write is wrapped: a failure never stops typing.
+ */
+object UserFreqStore {
+    private const val FILE = "userfreq.txt"
+    private const val AUTO_SAVE_EVERY = 20 // records between two saves while typing
+
+    private var freq: UserFreq? = null
+    private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "userfreq-save").apply { isDaemon = true } }
+
+    // Set by the writer thread when a write failed: the next save writes again, even if nothing changed.
+    @Volatile
+    private var retry = false
+
+    private fun file(context: Context) = File(context.applicationContext.filesDir, FILE)
+
+    private fun debug(context: Context) =
+        (context.applicationContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    @Synchronized
+    fun get(context: Context): UserFreq = freq ?: load(context).also { freq = it }
+
+    private fun load(context: Context): UserFreq {
+        val start = System.nanoTime()
+        val f = try {
+            val file = file(context)
+            if (file.exists()) UserFreq.parse(AtomicFile(file).readFully().toString(Charsets.UTF_8)) else UserFreq()
+        } catch (e: Exception) {
+            UserFreq() // no file, or it cannot be read: start empty
+        }
+        if (debug(context)) {
+            // Debug build only. Counts and time, never the text.
+            val ms = (System.nanoTime() - start) / 1_000_000.0
+            android.util.Log.d(KeyboardView.TAG, "userfreq load n=${f.size} ms=${String.format(java.util.Locale.US, "%.1f", ms)}")
+        }
+        return f
+    }
+
+    /** Write the counts when they changed. Call from the main thread. */
+    fun save(context: Context) {
+        try {
+            val f = freq ?: return
+            if (!f.dirty && !retry) return
+            val start = System.nanoTime()
+            val text = f.serialize() // on the main thread, so the writer thread never touches [f]
+            f.markSaved()
+            retry = false
+            val target = file(context)
+            val log = debug(context)
+            val n = f.size
+            writer.execute {
+                val af = AtomicFile(target)
+                var out: java.io.FileOutputStream? = null
+                try {
+                    out = af.startWrite()
+                    out.write(text.toByteArray(Charsets.UTF_8))
+                    af.finishWrite(out)
+                } catch (e: Exception) {
+                    retry = true
+                    if (out != null) af.failWrite(out)
+                }
+            }
+            if (log) {
+                val ms = (System.nanoTime() - start) / 1_000_000.0
+                android.util.Log.d(KeyboardView.TAG, "userfreq save n=$n ms=${String.format(java.util.Locale.US, "%.1f", ms)}")
+            }
+        } catch (e: Exception) {
+            // Not saved: typing goes on.
+        }
+    }
+
+    /** While typing: save after every [AUTO_SAVE_EVERY] records. Cheap when there is nothing to do. */
+    fun autoSave(context: Context) {
+        val f = freq ?: return
+        if (f.pending >= AUTO_SAVE_EVERY) save(context)
+    }
+
+    /** Forget all counts and delete the file. */
+    fun clear(context: Context) {
+        try {
+            val f = get(context)
+            f.clear()
+            f.markSaved() // the deleted file is the same as the empty counts
+            retry = false
+            val target = file(context)
+            // The same thread as the writes, so a write that is still waiting cannot bring the file back.
+            writer.execute {
+                try {
+                    AtomicFile(target).delete()
+                } catch (e: Exception) {
+                    retry = true
+                }
+            }
+        } catch (e: Exception) {
+            // The settings page shows "cleared" only after this returns.
+        }
     }
 }
 

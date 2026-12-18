@@ -3,6 +3,7 @@
 狀態：2026-12-17 第 1 到 5 項與審查後的修正已完成；實機試用後再加三項（許氏鍵面選項、改名「我的注音」、數字版面），版本 0.2.0。
 同日加中文關聯詞（見下面「關聯詞」一節），版本 0.3.0。
 同日加中英切換與英文頁（見下面「中英切換」一節），版本 0.4.0。
+2026-12-18 加選字學習（見下面「選字學習」一節），版本 0.5.0。
 
 ## 目標
 Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽器等所有 App 都能用。
@@ -19,15 +20,15 @@ Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽�
 - 不要求網路權限，不記錄輸入內容。
 
 ## 第一版不做
-- **整句自動選字**：和 Kindle 版一樣，打字時一次選一個字。0.3.0 已加「關聯詞」：選字後候選列接著顯示可能的下一個字詞（資料 `assoc.txt` 來自 McBopomofo 的 `phrase.occ`），仍然沒有整句自動選字與學習。
-- 語音輸入、滑動輸入、記住常用字、雲端同步。（英文鍵盤在 0.4.0 加入，見「中英切換」。英文沒有自動大寫、拼字建議。）
+- **整句自動選字**：和 Kindle 版一樣，打字時一次選一個字。0.3.0 已加「關聯詞」：選字後候選列接著顯示可能的下一個字詞（資料 `assoc.txt` 來自 McBopomofo 的 `phrase.occ`），仍然沒有整句自動選字。
+- 語音輸入、滑動輸入、雲端同步。（記住常用字在 0.5.0 加入，見「選字學習」。）（英文鍵盤在 0.4.0 加入，見「中英切換」。英文沒有自動大寫、拼字建議。）
 - 上架 Google Play。（2026-12-17 改成公開 repo，但仍不上架。）
 
 ## 設計
 - 公開的 GitHub repo。套件名稱 `local.zhuyin.ime`。
 - Kotlin，只用 Android 內建 API，不加第三方函式庫。minSdk 26、compileSdk 與 targetSdk 36。
 - 檔案分工：
-  - `Engine.kt`：組字與查字，純 Kotlin，不依賴 Android，可以在電腦上跑單元測試。
+  - `Engine.kt`：組字與查字，純 Kotlin，不依賴 Android，可以在電腦上跑單元測試。`UserFreq.kt`：選字次數，同樣是純 Kotlin。
   - `Layouts.kt`：大千、許氏（注音符號版與只顯示字母版）、符號頁、數字版面的按鍵表；`Page` 列舉（注音、符號、數字）；`FieldKind` 依輸入框類型決定開哪一頁。純 Kotlin，有單元測試。
   - `KeyboardView.kt`：用 Canvas 畫鍵盤，處理點按與長按。多指同時按時，送出順序由 `PressOrder.kt`（純 Kotlin，有單元測試）決定。聲調符號畫成 1.6 倍大並置中。
   - `CandidateBar.kt`：候選列與展開頁。組字中的注音顯示在候選列最左邊。
@@ -60,6 +61,13 @@ Galaxy A52s（SM-A528B，Android 14）上的注音輸入法，在 LINE、瀏覽�
   `Shift`：OFF → ONCE → LOCK → OFF；ONCE 在送出一個字母後回到 OFF。三種狀態各一個 `Layout`（`Layouts.english(shift)`）。
 - 記住語言：`Prefs.lang`（只有按「中英」鍵時寫入）。新的輸入框：`FieldKind.startLang`——密碼、電子郵件、網址用英文，其他用記住的語言。
 - 密碼框：`zhuyinEnabled` 為 false，「中英」與「ㄅㄆ」鍵變灰、不能用。
+
+## 選字學習（0.5.0）
+- `UserFreq.kt`（純 Kotlin）：次數記在「讀音 + 字」上，大千與許氏共用。`seq` 是遞增整數（不是時間），存檔時一起存，載入後從最大值繼續。上限 5000 筆，超過刪 `seq` 最小的，剩 4500 筆。檔案格式：第一行 `# zhuyin userfreq v1`，每行 `讀音 TAB 字 TAB 次數 TAB seq`；壞行略過。
+- `Engine`：建構子可選參數 `learn`；`learning`（排序開關）與 `record`（記錄開關）。排序：次數 > 0 的字在前（次數大到小，同次數 seq 大的先），其餘照字典順序。許氏一個字屬於多個讀音時取最大的 entry。
+  pressKey 自動送出、space、pick、confirm 四條路徑送出前都記一次，記在「擁有目前碼、且字典清單含這個字」的每個讀音（`CodeTable.readingsOf`）。排序結果依緩衝區與 `UserFreq.version` 快取。
+- `UserFreqStore`（Prefs.kt）：進程內一份；主執行緒 serialize 成字串，單一背景執行緒用 `AtomicFile` 寫入。收起鍵盤與輸入結束時存；每 20 次記錄也存。讀寫失敗不影響打字。
+- `IME_FLAG_NO_PERSONALIZED_LEARNING`：排序照常，不記錄。關聯詞（Assoc）不學習。Kindle 版不動。
 
 ## 環境（2026-12-17 查過）
 - 有：JDK 21、Android SDK（platform 36、build-tools 36.0.0 與 37.0.0）、adb、Gradle 9.5.0 與 AGP 9.3.1 的快取。C 槽剩 343 GB。

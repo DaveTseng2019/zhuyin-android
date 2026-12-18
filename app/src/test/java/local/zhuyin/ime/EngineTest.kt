@@ -3,6 +3,7 @@ package local.zhuyin.ime
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -205,6 +206,172 @@ class EngineTest {
         assertFalse(e.hasComposition)
         assertEquals("", e.composingText)
         assertTrue(e.candidates.isEmpty())
+    }
+
+    // ---- Learning (frequently used characters first) ----
+
+    /** Type [keys], then pick [cand] from the list on the bar. */
+    private fun choose(e: Engine, keys: String, cand: String) {
+        type(e, keys)
+        val i = e.candidates.indexOf(cand)
+        assertTrue("$cand is a candidate", i >= 0)
+        assertEquals(cand, e.pick(i).commit)
+    }
+
+    private fun candsOf(e: Engine, keys: String): List<String> {
+        type(e, keys)
+        val l = e.candidates
+        e.reset()
+        return l
+    }
+
+    @Test
+    fun withoutLearnOrEmptyLearnTheOrderIsTheDictionaryOrder() {
+        val base = dachen.candidatesFor("su3")
+        assertEquals(base, candsOf(Engine(dachen), "su3"))
+        assertEquals(base, candsOf(Engine(dachen, UserFreq()), "su3"))
+    }
+
+    @Test
+    fun pickedCharacterIsFirstNextTimeAndCounted() {
+        val f = UserFreq()
+        val e = Engine(dachen, f)
+        val base = dachen.candidatesFor("su3")
+        val third = base[2]
+        choose(e, "su3", third)
+        assertEquals(1, f.entry("ㄋㄧˇ", third)!!.count)
+        val after = candsOf(e, "su3")
+        assertEquals(third, after[0])
+        // The others keep the dictionary order behind it.
+        assertEquals(base.filter { it != third }, after.drop(1))
+        assertEquals(base.size, after.size)
+    }
+
+    @Test
+    fun higherCountFirstThenTheLaterPickThenDictionaryOrder() {
+        val f = UserFreq()
+        val e = Engine(dachen, f)
+        val base = dachen.candidatesFor("su3")
+        val a = base[3]
+        val b = base[4]
+        val c = base[5]
+        choose(e, "su3", a)
+        choose(e, "su3", a) // a: 2
+        choose(e, "su3", b) // b: 1
+        choose(e, "su3", c) // c: 1, later than b
+        val rest = base.filter { it != a && it != b && it != c }
+        assertEquals(listOf(a, c, b) + rest, candsOf(e, "su3"))
+    }
+
+    @Test
+    fun spaceSendsTheLearnedFirstCharacterAndCountsIt() {
+        val f = UserFreq()
+        val e = Engine(dachen, f)
+        val x = dachen.candidatesFor("su3")[2]
+        choose(e, "su3", x)
+        type(e, "su3")
+        assertEquals(x, e.space().commit)
+        assertEquals(2, f.entry("ㄋㄧˇ", x)!!.count)
+    }
+
+    @Test
+    fun autoSendOfTheNextReadingUsesAndCountsTheLearnedCharacter() {
+        val f = UserFreq()
+        val e = Engine(dachen, f)
+        val x = dachen.candidatesFor("su3")[2]
+        choose(e, "su3", x)
+        assertEquals(x, type(e, "su3cl3")) // ㄋㄧˇ then ㄏㄠˇ: the first is sent by itself
+        assertEquals(2, f.entry("ㄋㄧˇ", x)!!.count)
+        assertNull(f.entry("ㄏㄠˇ", "好")) // the second reading is still being typed
+    }
+
+    @Test
+    fun confirmCountsTheFirstCandidate() {
+        val f = UserFreq()
+        val e = Engine(dachen, f)
+        type(e, "su3")
+        assertEquals("你", e.confirm())
+        assertEquals(1, f.entry("ㄋㄧˇ", "你")!!.count)
+        assertEquals("", e.confirm()) // nothing left: no record
+        assertEquals(1, f.size)
+    }
+
+    @Test
+    fun aCharacterWithSeveralReadingsTakesItsLargestEntry() {
+        // The real dictionary has no character that sits in two readings of the same Hsu code
+        // (checked 2026-12-18), so this uses a small dictionary. ㄐ and ㄓ are both key j in Hsu.
+        val small = CodeTable(
+            Dictionary(linkedMapOf("ㄐ" to listOf("甲", "乙"), "ㄓ" to listOf("甲", "丙"))),
+            KeyCodes.HSU,
+        )
+        assertEquals(listOf("甲", "乙", "丙"), small.candidatesFor("j"))
+        assertEquals(listOf("ㄐ", "ㄓ"), small.readingsOf("j", "甲"))
+        assertEquals(listOf("ㄓ"), small.readingsOf("j", "丙"))
+        val f = UserFreq()
+        repeat(2) { f.record("ㄐ", "甲") } // 甲: 2 under ㄐ, 2 under ㄓ (the sum would be 4)
+        repeat(2) { f.record("ㄓ", "甲") }
+        repeat(3) { f.record("ㄓ", "丙") } // 丙: 3
+        val e = Engine(small, f)
+        type(e, "j")
+        // Largest entry, not the sum: 丙 (3) before 甲 (2). 乙 was never picked and stays last.
+        assertEquals(listOf("丙", "甲", "乙"), e.candidates)
+        // Sending 甲 counts it under every reading of the code that lists it.
+        e.pick(1)
+        assertEquals(3, f.entry("ㄐ", "甲")!!.count)
+        assertEquals(3, f.entry("ㄓ", "甲")!!.count)
+        assertEquals(3, f.entry("ㄓ", "丙")!!.count)
+        // 甲 is now 3 with a later seq than 丙 (3): the later pick goes first.
+        type(e, "j")
+        assertEquals(listOf("甲", "丙", "乙"), e.candidates)
+    }
+
+    @Test
+    fun learningOffNeitherSortsNorRecords() {
+        val f = UserFreq()
+        val base = dachen.candidatesFor("su3")
+        f.record("ㄋㄧˇ", base[3]) // there is something to sort by
+        val e = Engine(dachen, f)
+        e.learning = false
+        assertEquals(base, candsOf(e, "su3"))
+        choose(e, "su3", base[4])
+        assertNull(f.entry("ㄋㄧˇ", base[4]))
+        assertEquals(1, f.size)
+        e.learning = true
+        assertEquals(base[3], candsOf(e, "su3")[0]) // on again: sorted
+    }
+
+    @Test
+    fun recordOffStillSortsButDoesNotRecord() {
+        val f = UserFreq()
+        val base = dachen.candidatesFor("su3")
+        f.record("ㄋㄧˇ", base[3])
+        val e = Engine(dachen, f)
+        e.record = false
+        assertEquals(base[3], candsOf(e, "su3")[0])
+        type(e, "su3")
+        e.pick(0)
+        type(e, "su3")
+        e.space()
+        type(e, "su3")
+        e.confirm()
+        type(e, "su3cl3")
+        assertEquals(1, f.size)
+        assertEquals(1, f.entry("ㄋㄧˇ", base[3])!!.count)
+    }
+
+    @Test
+    fun sortedListIsRefreshedAfterEveryRecord() {
+        // The sorted list is cached per buffer. A pick in between must not leave an old list behind.
+        val f = UserFreq()
+        val e = Engine(dachen, f)
+        val base = dachen.candidatesFor("su3")
+        type(e, "su3")
+        assertEquals(base, e.candidates)
+        e.pick(2)
+        type(e, "su3")
+        assertEquals(base[2], e.candidates[0])
+        f.clear() // the store was cleared from the settings page
+        assertEquals(base, e.candidates)
     }
 
     @Test

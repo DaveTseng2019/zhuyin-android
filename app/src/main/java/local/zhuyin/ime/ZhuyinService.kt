@@ -43,10 +43,15 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     private val assoc = AssocState { AssocStore.table }
     private var assocPref = true // the setting; read again when the keyboard opens
 
+    // Learning: characters that were chosen often come first. Read again when the keyboard opens.
+    private var learnPref = true
+    private var learnRecord = true // false in fields that ask for no personalized learning
+
     override fun onCreate() {
         super.onCreate()
         loadType()
         chosenLang = Prefs.lang(this)
+        learnPref = Prefs.learnEnabled(this)
         assocPref = Prefs.assocEnabled(this)
         if (assocPref) AssocStore.preload(this)
     }
@@ -54,7 +59,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     private fun loadType() {
         type = Prefs.keyboard(this)
         hsuLetters = Prefs.hsuLetters(this)
-        engine = Engine(DictStore.table(this, type))
+        engine = Engine(DictStore.table(this, type), UserFreqStore.get(this))
+        engine.learning = learnPref
+        engine.record = learnRecord
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
@@ -106,6 +113,9 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         debugLog("startInput restarting=$restarting")
+        // The sorting stays on. Only the counting stops when the field asks for no personalized learning.
+        learnRecord = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
+        engine.record = learnRecord
         val field = FieldKind.of(info?.inputType ?: 0)
         val numeric = field.numeric
         if (restarting && field.zhuyinEnabled == zhuyinEnabled && numeric == numericField) {
@@ -178,6 +188,8 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         assocPref = Prefs.assocEnabled(this)
         assoc.enabled = assocPref && zhuyinEnabled
         if (assocPref) AssocStore.preload(this)
+        learnPref = Prefs.learnEnabled(this)
+        engine.learning = learnPref
         applyModeToViews()
         refreshUi()
     }
@@ -185,6 +197,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     override fun onFinishInputView(finishingInput: Boolean) {
         // The keyboard is hidden: drop an unfinished Zhuyin. Nothing is in the editor to remove.
         dropComposition()
+        UserFreqStore.save(this)
         page?.visibility = View.INVISIBLE
         keyboard?.visibility = View.VISIBLE
         bar?.expanded = false
@@ -193,6 +206,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
 
     override fun onFinishInput() {
         dropComposition()
+        UserFreqStore.save(this)
         super.onFinishInput()
     }
 
@@ -259,6 +273,7 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         val ic = currentInputConnection ?: return
         ic.commitText(text, 1)
         cursor.committed(text.length)
+        UserFreqStore.autoSave(this) // every 20th choice is written to the file
     }
 
     /** Called before a key press when nothing is being composed: the cursor range is known again. */

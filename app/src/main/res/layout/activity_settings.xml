@@ -116,6 +116,20 @@
             android:text="@string/assoc_option"
             android:textSize="16sp" />
 
+        <CheckBox
+            android:id="@+id/cb_learn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/learn_option"
+            android:textSize="16sp" />
+
+        <Button
+            android:id="@+id/btn_clear_learn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/btn_clear_learn" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
