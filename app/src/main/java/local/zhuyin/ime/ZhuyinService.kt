@@ -360,16 +360,11 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
             KeyKind.ZHUYIN_PAGE -> if (zhuyinEnabled) showPage(Page.ZHUYIN)
             KeyKind.ENGLISH_PAGE -> showPage(Page.ENGLISH)
             KeyKind.SHIFT -> setShift(shift.next())
-            KeyKind.GLOBE -> switchKeyboard()
             KeyKind.NONE -> {}
         }
     }
 
     override fun onKeyLongPress(key: Key): Boolean {
-        if (key.kind == KeyKind.GLOBE) {
-            getSystemService(InputMethodManager::class.java).showInputMethodPicker()
-            return true
-        }
         val text = key.longText ?: return false
         syncCursor()
         commitAfterConfirm(text)
@@ -379,6 +374,12 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
     override fun onPick(index: Int) = pick(index)
 
     override fun onLang() = toggleLang()
+
+    /** A long press on the 中/英 key opens the input method picker (also where the key is dimmed, e.g. password fields). */
+    override fun onLangLongPress() {
+        debugLog("ime picker")
+        getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+    }
 
     private fun pick(index: Int) {
         if (engine.hasComposition) {
@@ -471,17 +472,5 @@ class ZhuyinService : InputMethodService(), KeyboardView.Listener, CandidateBar.
         }
         assoc.clear()
         refreshUi()
-    }
-
-    private fun switchKeyboard() {
-        commitAfterConfirm("")
-        val imm = getSystemService(InputMethodManager::class.java)
-        val switched = if (Build.VERSION.SDK_INT >= 28) {
-            switchToPreviousInputMethod()
-        } else {
-            @Suppress("DEPRECATION")
-            imm.switchToLastInputMethod(window.window?.attributes?.token)
-        }
-        if (!switched) imm.showInputMethodPicker()
     }
 }

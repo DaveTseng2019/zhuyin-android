@@ -185,6 +185,31 @@ $d3 = Shot 'd3-after-clear-dictionary-order'
 $got = Tap-Cell 0
 Assert-Equal "d3 清除後第 1 個回到字典順序的 $($base[0])（截圖 $d3）" $got $base[0]
 
+# e. The last pick is first, even when another character was picked more often (0.5.1). The record is empty here (d).
+Write-Host '=== e ==='
+Open-Trial
+for ($i = 0; $i -lt 2; $i++) {   # the dictionary's first character twice
+    Type-Ni
+    [void](Tap-Cell 0)
+    Clear-Field 'trial'
+}
+Type-Ni
+$got = Tap-Cell 2                # the learned one is first, so cell 2 is the dictionary's third (the two of it before are 1st and 2nd)
+Assert-Equal "e1 學過 2 次的 $($base[0]) 之後，點第 3 格：$third" $got $third
+Clear-Field 'trial'
+Type-Ni
+$e2 = Shot 'e2-last-pick-first'
+$got = Tap-Cell 0
+Assert-Equal "e2 最近選的 $third 排第 1，雖然 $($base[0]) 選過 2 次、它只選過 1 次（截圖 $e2）" $got $third
+Clear-Field 'trial'
+Type-Ni
+$got = Tap-Cell 1
+Assert-Equal "e3 第 2 格是 $($base[0])（次數較多，但不是最近選的）" $got $base[0]
+Clear-Field 'trial'
+Type-Ni
+$got = Tap-Cell 0
+Assert-Equal "e4 再選過 $($base[0]) 之後，它又回到第 1 格" $got $base[0]
+
 Add-Result 'process alive, no crash' (Test-Alive) ''
 Hide-Keyboard
 Save-Results

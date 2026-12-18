@@ -8,7 +8,7 @@ package local.zhuyin.ime
  * (the symbol and number pages have one of the two, the language that was used last).
  * [SHIFT] is the shift key of the English page. (The 中/英 key is not a key of the keyboard: it stands at the left end of the candidate bar.)
  */
-enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, NUMBERS, ZHUYIN_PAGE, ENGLISH_PAGE, SHIFT, GLOBE, NONE }
+enum class KeyKind { ZHUYIN, TEXT, BACKSPACE, SPACE, ENTER, SYMBOLS, NUMBERS, ZHUYIN_PAGE, ENGLISH_PAGE, SHIFT, NONE }
 
 /** The page the keyboard shows: Zhuyin keys (Dachen or Hsu), English letters, symbols, or numbers. */
 enum class Page { ZHUYIN, ENGLISH, SYMBOLS, NUMBERS }
@@ -66,7 +66,6 @@ object Layouts {
     // Enter label is set at run time (search, send, ...). The label here is the default.
     private fun enter(weight: Float = 1.5f) = Key(KeyKind.ENTER, "換行", name = "ENTER", weight = weight)
 
-    private val globe = Key(KeyKind.GLOBE, "🌐", name = "GLOBE")
     private fun space(weight: Float = 3f) = Key(KeyKind.SPACE, "空白", name = "SPACE", weight = weight)
     private val comma = text("，", "，", longText = "；")
     private val period = text("。", "。", longText = "：")
@@ -75,7 +74,7 @@ object Layouts {
 
     private fun functionRow(): List<Key> = listOf(
         Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
-        numbersKey(), globe, comma, space(3.25f), period, enter(),
+        numbersKey(), comma, space(4.25f), period, enter(),
     )
 
     val dachen = Layout(
@@ -168,9 +167,9 @@ object Layouts {
                     Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE", weight = 1.5f),
                 listOf(
                     Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
-                    numbersKey(), globe,
+                    numbersKey(),
                     text(",", ",", longText = "?"),
-                    Key(KeyKind.SPACE, "space", name = "SPACE", weight = 3.25f),
+                    Key(KeyKind.SPACE, "space", name = "SPACE", weight = 4.25f),
                     text(".", ".", longText = "!"),
                     enter(),
                 ),
@@ -202,9 +201,8 @@ object Layouts {
             listOf(
                 backKey(lang, "ㄅㄆ"),
                 numbersKey(),
-                globe,
                 text("."), text(","),
-                space(2f),
+                space(3f),
                 Key(KeyKind.BACKSPACE, "⌫", name = "BACKSPACE", weight = 1.25f),
                 enter(),
             ),
@@ -227,8 +225,7 @@ object Layouts {
             listOf(
                 backKey(lang, "注音"),
                 Key(KeyKind.SYMBOLS, "符號", name = "SYMBOLS", weight = 1.5f),
-                globe,
-                space(2f),
+                space(3f),
                 enter(),
             ),
         )

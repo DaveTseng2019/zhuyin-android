@@ -180,7 +180,7 @@ class Engine(private val table: CodeTable, private val learn: UserFreq? = null) 
     var buffer: String = ""
         private set
 
-    /** Learning on: chosen characters move to the front. */
+    /** Learning on: chosen characters move to the front (the last one chosen first, then by count). */
     var learning: Boolean = true
 
     /** Recording on: every character that is sent is counted. Off for fields that ask for no personalized learning. */
@@ -207,24 +207,33 @@ class Engine(private val table: CodeTable, private val learn: UserFreq? = null) 
             return sorted
         }
 
-    // Learned characters first (count high to low, then the later pick first), then the others in dictionary order.
-    // A character with several readings takes its best entry.
+    // 1. The learned character that was sent last for this reading (largest seq) comes first.
+    // 2. The other learned characters follow: count high to low, then the later pick first.
+    // 3. The characters never chosen come last, in dictionary order.
+    // A character with several readings takes the count of its best entry (and its latest seq for rule 1).
     private fun sortByUse(base: List<String>, l: UserFreq): List<String> {
-        val learned = ArrayList<Pair<String, Entry>>()
+        class Learned(val cand: String, val count: Int, val seq: Long, val latest: Long)
+        val learned = ArrayList<Learned>()
         val others = ArrayList<String>()
         for (cand in base) {
             var best: Entry? = null
+            var latest = 0L
             for (reading in table.readingsOf(buffer, cand)) {
                 val e = l.entry(reading, cand) ?: continue
+                if (e.count <= 0) continue
+                if (e.seq > latest) latest = e.seq
                 val b = best
                 if (b == null || e.count > b.count || (e.count == b.count && e.seq > b.seq)) best = e
             }
-            if (best != null && best.count > 0) learned.add(cand to best) else others.add(cand)
+            if (best != null) learned.add(Learned(cand, best.count, best.seq, latest)) else others.add(cand)
         }
         if (learned.isEmpty()) return base
+        val newest = learned.maxByOrNull { it.latest }!!
         val result = ArrayList<String>(base.size)
-        learned.sortedWith(compareByDescending<Pair<String, Entry>> { it.second.count }.thenByDescending { it.second.seq })
-            .forEach { result.add(it.first) }
+        result.add(newest.cand)
+        learned.filter { it !== newest }
+            .sortedWith(compareByDescending<Learned> { it.count }.thenByDescending { it.seq })
+            .forEach { result.add(it.cand) }
         result.addAll(others)
         return result
     }

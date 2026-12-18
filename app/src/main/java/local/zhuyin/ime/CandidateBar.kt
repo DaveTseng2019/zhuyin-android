@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.util.Log
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.OverScroller
@@ -26,6 +27,8 @@ class CandidateBar(context: Context) : View(context) {
         fun onSettings()
         /** The 中/英 key at the left end of the bar was tapped (only called when it is enabled). */
         fun onLang()
+        /** The 中/英 key was pressed long (also called when it is dimmed): open the input method picker. */
+        fun onLangLongPress()
     }
 
     var listener: Listener? = null
@@ -100,6 +103,15 @@ class CandidateBar(context: Context) : View(context) {
                 invalidate()
             }
             return true
+        }
+
+        // GestureDetector does not call onSingleTapUp after a long press, so the release sends no onLang.
+        override fun onLongPress(e: MotionEvent) {
+            if (e.x >= langWidth) return
+            langPressed = false
+            invalidate()
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            listener?.onLangLongPress()
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {

@@ -363,6 +363,119 @@ function Focus-Field([string]$Id) {
     throw "view $Id not found"
 }
 
+# ---- Learning of chosen characters (0.5.0): switched off while a test run needs the dictionary order ----
+# Needs the debug build (run-as). Only the emulator is touched (every adb call carries the serial).
+# notes: the settings file is edited as text (one <boolean name="learn"> line). Upgrade path: a debug-only
+#        broadcast or intent extra that sets the preference, if the file format ever changes.
+
+$script:LearnStateFile = Join-Path $script:Out 'learn-orig.txt'
+
+function Get-SettingsXml {
+    $t = (Invoke-Adb shell run-as $script:Pkg cat shared_prefs/settings.xml 2>&1) -join "`n"
+    if ($t -match '<map') { return $t }
+    return $null
+}
+
+# Replace one preference line of settings.xml: remove the line of $Name (any type), then add $NewLine
+# (null: only remove). The app must not run (the caller force-stops it).
+function Set-PrefLine([string]$Name, [string]$NewLine) {
+    $xml = Get-SettingsXml
+    if (-not $xml) { $xml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>`n<map>`n</map>`n" }
+    $xml = $xml -replace '<map\s*/>', "<map>`n</map>"
+    $xml = [regex]::Replace($xml, '[ \t]*<(boolean|string) name="' + [regex]::Escape($Name) + '"[^>]*?(/>|>[^<]*</string>)\r?\n?', '')
+    if ($NewLine) { $xml = $xml -replace '</map>', "    $NewLine`n</map>" }
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) 'zy-settings.xml'
+    [System.IO.File]::WriteAllText($tmp, ($xml -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    Invoke-Adb push $tmp /data/local/tmp/zy-settings.xml | Out-Null
+    Invoke-Adb shell run-as $script:Pkg mkdir -p shared_prefs | Out-Null
+    Invoke-Adb shell "run-as $($script:Pkg) sh -c 'cat /data/local/tmp/zy-settings.xml > shared_prefs/settings.xml'" | Out-Null
+    Invoke-Adb shell rm -f /data/local/tmp/zy-settings.xml | Out-Null
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+}
+
+# $Value: 'true', 'false' or 'absent' (the line is removed).
+function Set-LearnPref([string]$Value) {
+    Set-PrefLine 'learn' $(if ($Value -eq 'absent') { $null } else { "<boolean name=`"learn`" value=`"$Value`" />" })
+}
+
+# Start the tests on the Chinese page: the 中/英 key keeps the last language in the settings, and a test run
+# (or a hand test) can leave English there. Stops the app.
+function Reset-Lang {
+    Invoke-Adb shell am force-stop $script:Pkg | Out-Null
+    Set-PrefLine 'lang' '<string name="lang">zh</string>'
+    $xml = Get-SettingsXml
+    Write-Host "Reset-Lang: lang=zh $(if ($xml -match '<string name=.lang.>zh<') { 'ok' } else { 'FAILED' })"
+}
+
+function Get-LearnPref {
+    $xml = Get-SettingsXml
+    if ($xml -and $xml -match '<boolean name="learn" value="(true|false)"') { return $Matches[1] }
+    return 'absent'
+}
+
+# Stop the app, delete the choice counts, set learn=false. The old value is kept (also in a file, so an aborted run
+# does not lose it: a second call keeps the value of the file). Returns $true when the file reads back as false.
+function Disable-Learning {
+    Invoke-Adb shell am force-stop $script:Pkg | Out-Null
+    Invoke-Adb shell run-as $script:Pkg rm -f files/userfreq.txt | Out-Null
+    if (Test-Path $script:LearnStateFile) {
+        $script:LearnOrig = (Get-Content $script:LearnStateFile -Raw).Trim()
+    } else {
+        $script:LearnOrig = Get-LearnPref
+        New-Item -ItemType Directory -Force (Split-Path $script:LearnStateFile) | Out-Null
+        Set-Content -Path $script:LearnStateFile -Value $script:LearnOrig -Encoding ASCII
+    }
+    Set-LearnPref 'false'
+    $now = Get-LearnPref
+    $left = (Invoke-Adb shell run-as $script:Pkg ls files 2>&1) -join ' '
+    $ok = ($now -eq 'false') -and ($left -notmatch 'userfreq')
+    Write-Host "Disable-Learning: original=$($script:LearnOrig) now=$now userfreq-deleted=$($left -notmatch 'userfreq')"
+    return $ok
+}
+
+# Put learn back to the value Disable-Learning found (absent: the line is removed).
+function Restore-Learning {
+    if (-not (Test-Path $script:LearnStateFile)) { return }
+    $orig = (Get-Content $script:LearnStateFile -Raw).Trim()
+    Invoke-Adb shell am force-stop $script:Pkg | Out-Null
+    Set-LearnPref $orig
+    $now = Get-LearnPref
+    Write-Host "Restore-Learning: original=$orig now=$now"
+    if ($now -eq $orig) { Remove-Item $script:LearnStateFile -ErrorAction SilentlyContinue }
+}
+
+# Chrome without its first-run page (needs adb root once; the emulator image is google_apis). The file stays after unroot.
+function Set-ChromeFlags {
+    if (-not (Enable-Root)) { Write-Host 'Set-ChromeFlags: no root'; return $false }
+    Invoke-Adb shell "echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line" | Out-Null
+    Invoke-Adb shell chmod 755 /data/local/tmp/chrome-command-line | Out-Null
+    $c = (Invoke-Adb shell cat /data/local/tmp/chrome-command-line) -join ' '
+    Invoke-Adb unroot | Out-Null
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 500
+        if (((Invoke-Adb shell id) -join ' ') -match 'uid=2000') { break }
+    }
+    Invoke-Adb shell am force-stop com.android.chrome | Out-Null
+    Write-Host "Set-ChromeFlags: $c"
+    return ($c -match 'no-first-run')
+}
+
+# True when the system input method picker is on screen (window dump, or its title in the UI tree).
+function Test-PickerShown {
+    $d = (Invoke-Adb shell dumpsys window) -join "`n"
+    if ($d -match 'InputMethodPicker|Choose input method|InputMethodDialog') { return $true }
+    $ui = (Get-Ui).OuterXml
+    return ($ui -match 'Choose input method|選擇輸入法|選擇鍵盤')
+}
+
+# BACK closes the picker (only when it is open, or BACK would close the app or the keyboard).
+function Close-Picker {
+    if (Test-PickerShown) {
+        Invoke-Adb shell input keyevent KEYCODE_BACK | Out-Null
+        Start-Sleep -Milliseconds 700
+    }
+}
+
 # Long press (no movement).
 function Hold-Xy([int]$X, [int]$Y, [int]$Ms = 800) {
     Invoke-Adb shell input swipe $X $Y $X $Y $Ms | Out-Null

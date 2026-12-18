@@ -170,7 +170,7 @@ class KeyboardView(context: Context) : View(context) {
         if (!usable(target.key)) return
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         val key = target.key
-        val wantsLong = key.kind == KeyKind.BACKSPACE || key.longText != null || key.kind == KeyKind.GLOBE
+        val wantsLong = key.kind == KeyKind.BACKSPACE || key.longText != null
         if (wantsLong) {
             val r = Runnable {
                 press.longRunnable = null

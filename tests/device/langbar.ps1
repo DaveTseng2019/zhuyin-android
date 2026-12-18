@@ -68,8 +68,10 @@ function Open-OtherAppField {
 }
 
 Write-Host '=== setup ==='
-Invoke-Adb shell am force-stop $script:Pkg | Out-Null
-Invoke-Adb shell run-as $script:Pkg rm -f files/userfreq.txt | Out-Null
+# Learning off and the counts deleted, so the order of the candidates is the order of the dictionary (put back at the end).
+$learnOff = Disable-Learning
+Add-Result 'setup 選字學習已關閉、選字紀錄已刪除' $learnOff ''
+Reset-Lang
 Invoke-Adb shell cmd window user-rotation free | Out-Null
 Clear-Log
 Use-Keyboard 'dachen'
@@ -160,9 +162,36 @@ Write-Host '=== f ==='
 Open-Trial
 $m = Get-KeyMap -Expect 'SPACE'
 $f1 = Shot 'f1-bottom-row'
-$unit = $m['。'][0] - $m['，'][0]       # comma center to period center: 0.5 + 3.25 + 0.5 = 4.25 units
-$small = $m['，'][0] - $m['GLOBE'][0]    # globe center to comma center: 1 unit
-Assert-True "f1 最下面一列沒有中/英鍵，空白鍵變寬（截圖 $f1）" (-not $m.ContainsKey('LANG') -and $unit -gt $small * 3.5) "comma-period=$unit globe-comma=$small keys=$($m.Count)"
+$unit = $m['。'][0] - $m['，'][0]       # comma center to period center: 0.5 + 4.25 + 0.5 = 5.25 units
+$small = $m['，'][0] - $m['NUMBERS'][0]  # 123 center to comma center: 0.625 + 0.5 = 1.125 units
+Assert-True "f1 最下面一列沒有 🌐 與中/英鍵，空白鍵變寬（截圖 $f1）" (-not $m.ContainsKey('LANG') -and -not $m.ContainsKey('GLOBE') -and $unit -gt $small * 4) "comma-period=$unit 123-comma=$small keys=$($m.Count)"
+
+# h. Long press on the 中/英 key opens the input method picker (replaces the old long press on the globe key).
+Write-Host '=== h ==='
+Open-Trial
+$c = Get-Cands
+Hold-Xy $c.Lang[0] $c.Lang[1] 900
+Start-Sleep -Milliseconds 900
+$picker = Test-PickerShown
+$h1 = Shot 'h1-long-press-ime-picker'
+Assert-True "h1 長按中/英鍵：跳出輸入法選單（截圖 $h1）" $picker "picker=$picker"
+Close-Picker
+Open-Trial
+$m = Get-KeyMap -Expect 'ㄋ'
+Assert-True 'h2 放開、關掉選單後語言沒有被切換（仍是注音頁）' ($m.ContainsKey('ㄋ') -and -not $m.ContainsKey('en-a')) ''
+# Password field: the key is dimmed, a tap does nothing, but a long press still opens the picker.
+Focus-Field 'trial_password'
+[void](Wait-Keys 'en-a')
+Start-Sleep -Milliseconds 800
+$c = Get-Cands
+Hold-Xy $c.Lang[0] $c.Lang[1] 900
+Start-Sleep -Milliseconds 900
+$picker = Test-PickerShown
+$h3 = Shot 'h3-password-long-press-ime-picker'
+Assert-True "h3 密碼欄：長按變淡的中/英鍵也跳出輸入法選單（截圖 $h3）" $picker "picker=$picker"
+Close-Picker
+$m = Get-KeyMap -WaitMs 800
+Assert-True 'h4 密碼欄：選單關掉後仍是英文頁' ($m.ContainsKey('en-a') -and -not $m.ContainsKey('ㄋ')) ''
 
 # g. Landscape: no overlap.
 Write-Host '=== g ==='
@@ -191,4 +220,5 @@ $t = Get-NodeText 'result'
 Add-Result 'settings step1 screenshot saved' $true "settings-step1.png"
 
 Add-Result 'process alive, no crash' (Test-Alive) ''
+Restore-Learning
 Save-Results

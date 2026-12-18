@@ -248,19 +248,38 @@ class EngineTest {
     }
 
     @Test
-    fun higherCountFirstThenTheLaterPickThenDictionaryOrder() {
+    fun lastPickFirstThenHigherCountThenTheLaterPickThenDictionaryOrder() {
         val f = UserFreq()
         val e = Engine(dachen, f)
         val base = dachen.candidatesFor("su3")
         val a = base[3]
         val b = base[4]
         val c = base[5]
+        val d = base[6]
         choose(e, "su3", a)
         choose(e, "su3", a) // a: 2
         choose(e, "su3", b) // b: 1
         choose(e, "su3", c) // c: 1, later than b
-        val rest = base.filter { it != a && it != b && it != c }
-        assertEquals(listOf(a, c, b) + rest, candsOf(e, "su3"))
+        choose(e, "su3", d) // d: 1, the last pick: first
+        val rest = base.filter { it != a && it != b && it != c && it != d }
+        // d (last pick), then a (count 2), then c before b (equal count, c is later), then the dictionary order.
+        assertEquals(listOf(d, a, c, b) + rest, candsOf(e, "su3"))
+    }
+
+    @Test
+    fun lastPickBeatsHigherCountAndComesBackOnTheNextPick() {
+        // Pick 你 ten times, then 擬 once: 擬 first, then 你. Pick 你 once more: 你 first, then 擬.
+        val f = UserFreq()
+        val e = Engine(dachen, f)
+        val base = dachen.candidatesFor("su3")
+        val ni = base[0]
+        val ni3 = base[2]
+        repeat(10) { choose(e, "su3", ni) }
+        choose(e, "su3", ni3)
+        val rest = base.filter { it != ni && it != ni3 }
+        assertEquals(listOf(ni3, ni) + rest, candsOf(e, "su3"))
+        choose(e, "su3", ni)
+        assertEquals(listOf(ni, ni3) + rest, candsOf(e, "su3"))
     }
 
     @Test

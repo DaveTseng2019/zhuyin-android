@@ -3,6 +3,7 @@
 #   luajit tools/kindle-compare.lua <koreader-zhuyin dir> <out dir>      (see README)
 # Usage: powershell -File tests\device\run.ps1 [-Keyboards dachen,hsu] [-TimeoutSeconds 3600] [-AssocOnly]
 # Output: <out dir>\result.txt, screenshots in <out dir>\shots
+# The run switches off the learning of chosen characters and deletes its counts, and puts the setting back at the end.
 param(
     [string[]]$Keyboards = @('dachen', 'hsu'),
     [int]$TimeoutSeconds = 3600,
@@ -13,8 +14,6 @@ param(
 . "$PSScriptRoot\lib.ps1"
 Set-Deadline $TimeoutSeconds
 Start-Result "$script:Out\result.txt"
-
-$Gboard = 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME'
 
 # What to tap for each keyboard. Codes are the key codes of the engine; the oracle gives the expected candidates.
 $Spec = @{
@@ -206,21 +205,23 @@ function Test-Keyboard([string]$Kb) {
     Hold-Xy $map['，'][0] $map['，'][1] 800
     Assert-Equal "$Kb/7c 長按逗號輸入「；」" (Read-Field 'trial') ('1，.' + $ni + '；')
 
-    # 8. Globe key: switch to Gboard and come back.
-    Set-Ime $Gboard
-    Set-Ime $script:Ime
+    # 8. Long press on the 中/英 key (candidate bar): the input method picker opens. (There is no globe key any more.)
     Start-Field 'trial' $S
-    Tap-Key 'GLOBE'
-    Start-Sleep -Milliseconds 1500
-    $cur = Get-CurrentIme
-    Assert-True "$Kb/8a 🌐 切到另一個輸入法" ($cur -like '*latin*') "current=$cur"
-    Save-Shot "$Kb-after-globe" | Out-Null
-    Set-Ime $script:Ime
+    $c = Get-Cands
+    $lang0 = (Get-KeyMap).ContainsKey($S.Ni[0])
+    Hold-Xy $c.Lang[0] $c.Lang[1] 900
+    Start-Sleep -Milliseconds 900
+    $picker = Test-PickerShown
+    Assert-True "$Kb/8a 長按中/英鍵：跳出輸入法選單" $picker "picker=$picker"
+    Save-Shot "$Kb-ime-picker" | Out-Null
+    Close-Picker
     Start-Field 'trial' $S
+    $map = Get-KeyMap -Expect $S.Ni[0]
+    Assert-True "$Kb/8b 選單關掉後語言沒有被切換（仍是注音頁）" ($lang0 -and $map.ContainsKey($S.Ni[0])) "before=$lang0"
     Tap-Keys $S.Ni
     Tap-Key 'SPACE'
     Start-Sleep -Milliseconds 400
-    Assert-Equal "$Kb/8b 切回來後可以打字" (Read-Field 'trial') $ni
+    Assert-Equal "$Kb/8c 之後可以打字" (Read-Field 'trial') $ni
 
     # 9. Password, search and number fields.
     Focus-Field 'trial_password'
@@ -513,11 +514,13 @@ function Test-Assoc([string]$Kb) {
     $script:AssocThree = $three
     Start-Field 'trial' $S
     $map = Get-KeyMap
-    # The first cell starts at the left edge of the bar and is at least 48 dp wide: x = 40 px is inside it.
+    # The first cell is right of the 中/英 key (0.5.0; x = 40 px used to be inside the first cell and now toggles the
+    # language). Its center comes from the log ("cand 0 x y"), the same place for all three taps (the words change, the cell stays).
+    $x0 = [int]$c0.Cells[0][0]
     $fast = @()
     foreach ($n in $S.Ni) { $fast += ,$map[$n] }
     $fast += ,$map['SPACE']
-    for ($i = 0; $i -lt 3; $i++) { $fast += ,@(40, $y0) }
+    for ($i = 0; $i -lt 3; $i++) { $fast += ,@($x0, $y0) }
     foreach ($n in $S.Hao) { $fast += ,$map[$n] }
     $fast += ,$map['SPACE']
     Send-Taps $fast
@@ -932,6 +935,13 @@ function Measure-Assoc {
     Assert-True 'measure/4 lookup 不超過 16 ms' ($worst -le 16) "worst=$worst ms"
 }
 
+# Learning of chosen characters (0.5.0) changes the candidate order after test 2 picks the 3rd candidate:
+# switch it off and delete the counts for this run (Restore-Learning in the finally block puts the setting back).
+$learnOff = Disable-Learning
+Add-Result 'setup/選字學習已關閉、選字紀錄已刪除' $learnOff ''
+Reset-Lang
+$chromeOk = Set-ChromeFlags
+Add-Result 'setup/Chrome 略過首次啟動頁（command-line 檔）' $chromeOk ''
 try {
     foreach ($kb in $Keyboards) {
         try {
@@ -966,7 +976,8 @@ try {
     Invoke-Adb shell cmd uimode night no | Out-Null
     Invoke-Adb shell settings put system user_rotation 0 | Out-Null
     Invoke-Adb shell settings put system accelerometer_rotation 1 | Out-Null
-    $pass = @($script:Results | Where-Object { $_ -like 'PASS*' }).Count
+    Restore-Learning
+    $pass =@($script:Results | Where-Object { $_ -like 'PASS*' }).Count
     $fail = @($script:Results | Where-Object { $_ -like 'FAIL*' }).Count
     [void]$script:Results.Add("TOTAL pass=$pass fail=$fail")
     Save-Results
